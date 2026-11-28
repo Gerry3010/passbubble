@@ -86,8 +86,32 @@ class AutofillBridge {
     }
   }
 
-  /// Wipes the native bridge — called on vault lock / logout. Clears both the
-  /// Android service cache and the iOS App Group (defaults + shared keychain).
+  /// Called when the vault locks; sign-out and an expired session use
+  /// [clearVault]. Android drops its cache as before. iOS and macOS keep the
+  /// cache items that need Face ID, Touch ID or the device passcode to read, so
+  /// the AutoFill extension can unlock them on its own; anything stored without
+  /// that protection is deleted. A native side without `iosLockVault` gets
+  /// `iosClearVault`, the old behaviour.
+  Future<void> lockVault() async {
+    if (_platformOk) {
+      try {
+        await _ch.invokeMethod<void>('clearVault');
+      } catch (_) {}
+    }
+    if (_appleOk) {
+      try {
+        await _ch.invokeMethod<void>('iosLockVault');
+      } catch (_) {
+        try {
+          await _ch.invokeMethod<void>('iosClearVault');
+        } catch (_) {}
+      }
+    }
+  }
+
+  /// Wipes the native bridge on sign-out and when the session ends. Clears
+  /// both the Android service cache and the iOS App Group (defaults + shared
+  /// keychain). Locking the vault uses [lockVault].
   Future<void> clearVault() async {
     if (_platformOk) {
       try {

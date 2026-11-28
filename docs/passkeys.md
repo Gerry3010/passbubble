@@ -172,6 +172,24 @@ the same method names, including the existing `iosSyncCredentials` and
   drop the others.
 - `clearVault` (sign-out) deletes `autofill_passkeys` too. `pending_passkeys`
   stays, since those passkeys exist nowhere else yet.
+- `autofill_credentials` and `autofill_passkeys` are stored with the access
+  control `.userPresence` (Face ID, Touch ID or the device passcode) and
+  `kSecAttrAccessibleWhenPasscodeSetThisDeviceOnly`; on macOS in the data
+  protection keychain (`kSecUseDataProtectionKeychain`). Without a device
+  passcode that add fails, and the native side stores them without access
+  control (`kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly`).
+- Locking the vault calls `iosLockVault`: the protected items and the
+  credential identities stay, unprotected items are deleted. The extension then
+  unlocks the cache itself, so the user does not have to open the app. Sign-out
+  and an expired session call `iosClearVault`, which deletes everything except
+  `pending_passkeys`.
+- Without user interaction (`provideCredentialWithoutUserInteraction`) the
+  extension reads with an `LAContext` whose `interactionNotAllowed` is set. If
+  the item needs authentication it cancels with `userInteractionRequired`; the
+  system then opens the extension's UI, which authenticates once
+  (`LAContext.evaluatePolicy(.deviceOwnerAuthentication)`) and reads the items
+  with that context. For a passkey sign-in that one prompt is the user
+  verification; there is no second prompt.
 - A passkey the extension creates goes to `pending_passkeys` and can be used
   for sign-ins straight away; lookups read both items.
 - After every unlock the app calls `readPendingPasskeys()` (JSON array, `[]`
@@ -198,6 +216,7 @@ Method arguments on the channel:
 | Method | Direction | Arguments | Returns |
 |---|---|---|---|
 | `iosSyncCredentials` | app → native | `{"credentials": <JSON string>}` | nothing |
+| `iosLockVault` | app → native | none | nothing; on `NotImplemented` or an error the app calls `iosClearVault` |
 | `iosClearVault` | app → native | none | nothing |
 | `syncPasskeys` | app → native | `{"passkeys": <JSON string>}` | nothing |
 | `readPendingPasskeys` | app → native | none | JSON string, `"[]"` when empty |

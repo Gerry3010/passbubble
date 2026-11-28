@@ -203,4 +203,11 @@ class FakeAppleBridge extends AutofillBridge {
   @override
   Future<void> updateCredentials(String credentialsJson) async =>
       androidCredentials = credentialsJson;
+
+  /// The bridge calls in order: `lock` for [lockVault], `clear` for [clearVault].
+  final calls = <String>[];
+  @override
+  Future<void> lockVault() async => calls.add('lock');
+  @override
+  Future<void> clearVault() async => calls.add('clear');
 }

@@ -23,6 +23,7 @@ import 'dart:convert';
 
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:passbubble/core/auth/auth_service.dart';
 import 'package:passbubble/core/autofill/autofill_service.dart';
 
 import '../../fixtures/fake_vault.dart';
@@ -181,6 +182,13 @@ void main() {
       expect(await bridge.readPendingPasskeys(), '[]');
       await bridge.syncPasskeys('[]');
       await bridge.clearPendingPasskeys(['a']);
+      await bridge.lockVault();
+    });
+
+    test('locking the vault asks the native side to lock, not to wipe', () {
+      final bridge = FakeAppleBridge();
+      AuthService(FakeVaultApi([]), autofill: bridge).lock();
+      expect(bridge.calls, ['lock']);
     });
   });
 }

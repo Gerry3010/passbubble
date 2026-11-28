@@ -635,7 +635,7 @@ class AuthService {
   void lock() {
     _privX25519 = null;
     _privMLKEM = null;
-    unawaited(_autofill.clearVault());
+    unawaited(_autofill.lockVault());
   }
 
   Future<void> logout() async {
