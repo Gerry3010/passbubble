@@ -34,6 +34,7 @@ import '../../features/manage/manage_screen.dart';
 import '../../features/settings/settings_screen.dart';
 import '../../features/wallet/wallet_screen.dart';
 import '../../features/settings/update_screen.dart';
+import '../../features/sesame/sesame_request_screen.dart';
 
 /// The route the app was launched with, captured once at process start.
 ///
@@ -76,6 +77,8 @@ const _appRoots = {
   '/generate',
   '/manage',
   '/settings',
+  // sésame approvals (`passbubble://open/sesame/<id>`), so unlocking returns there.
+  '/sesame',
 };
 
 /// Returns [raw] when it is an in-app location below [_appRoots], else null,
@@ -115,6 +118,10 @@ String _withReturn(String target, Uri current) {
 /// location as `from`, and a successful unlock or login returns there.
 @visibleForTesting
 String? authRedirect(AuthState auth, Uri uri, {required bool apiConfigured}) {
+  // An app link from sésame arrives as the full URI; only its path counts.
+  if (uri.scheme == 'passbubble') {
+    return Uri(path: uri.path, query: uri.hasQuery ? uri.query : null).toString();
+  }
   final path = uri.path;
   final isSetup = path.startsWith('/setup');
   final isLogin = path.startsWith('/login');
@@ -258,6 +265,10 @@ final routerProvider = Provider<GoRouter>((ref) {
         pageBuilder: (_, state) => _tabPage(state, 1, const WalletScreen()),
       ),
       GoRoute(path: '/trash', builder: (_, _) => const TrashScreen()),
+      GoRoute(
+        path: '/sesame/:id',
+        builder: (_, state) => SesameRequestScreen(requestId: state.pathParameters['id']!),
+      ),
       GoRoute(path: '/health', builder: (_, _) => const HealthScreen()),
       GoRoute(
         path: '/generate',

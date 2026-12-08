@@ -1,0 +1,30 @@
+[
+  {
+    "name": "web-icloud",
+    "private_key": "BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc",
+    "public_key": "E75P6uryBMf9M1j8nAByGIHRdCeBKCJ-xnTzf3_pe20",
+    "fingerprint": "0f6d-2553-ff0c-0f44-7ae2",
+    "request_id": "7d4c1a52-8a8e-4a37-8f0e-2b0f0f6c1c11",
+    "target_id": "trieur",
+    "field_id": "f-w1",
+    "field_key": "icloud",
+    "aad": "WyJzZXNhbWUvc2VjcmV0L3YxIiwiN2Q0YzFhNTItOGE4ZS00YTM3LThmMGUtMmIwZjBmNmMxYzExIiwidHJpZXVyIiwiZi13MSIsImljbG91ZCJd",
+    "enc": "3CulMnn0bEQz6L-xX0s-1hMXKjC9qnGThSe0VsGesQg",
+    "ct": "EJlumXs7hETn4nwV6vuLtb9B9ujG_nNP2nvCbntyoSKaw2I",
+    "plaintext": "abcd-efgh-ijkl-mnop"
+  },
+  {
+    "name": "web-umlaut",
+    "private_key": "BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc",
+    "public_key": "E75P6uryBMf9M1j8nAByGIHRdCeBKCJ-xnTzf3_pe20",
+    "fingerprint": "0f6d-2553-ff0c-0f44-7ae2",
+    "request_id": "7d4c1a52-8a8e-4a37-8f0e-2b0f0f6c1c11",
+    "target_id": "trieur",
+    "field_id": "f-w2",
+    "field_key": "gmail",
+    "aad": "WyJzZXNhbWUvc2VjcmV0L3YxIiwiN2Q0YzFhNTItOGE4ZS00YTM3LThmMGUtMmIwZjBmNmMxYzExIiwidHJpZXVyIiwiZi13MiIsImdtYWlsIl0",
+    "enc": "n3c33mRSlB8-Ynoiz66vbuqfMaqAUZAPQtOEHLfisgg",
+    "ct": "s1qlx6jlyVH5ISXLcpDKN_3QKZS0L2SV4eiOeqIav-hGkZqL35qC",
+    "plaintext": "Grüße aus Wien ß €"
+  }
+]

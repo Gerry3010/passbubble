@@ -1,0 +1,176 @@
+{
+  "valid": [
+    {
+      "name": "sudo",
+      "values": [
+        "sesame/sudo/v1",
+        "0b9f3c3e-2f0a-4d39-9a4e-6f1f8c2d7a10",
+        "hs-gallery",
+        "root",
+        "/opt/trieur",
+        [
+          "systemctl",
+          "restart",
+          "trieur"
+        ],
+        "",
+        300,
+        "q3Jx0vYk2m8m7J8aQe4m7Q",
+        1795000000
+      ],
+      "canonical": "[\"sesame/sudo/v1\",\"0b9f3c3e-2f0a-4d39-9a4e-6f1f8c2d7a10\",\"hs-gallery\",\"root\",\"/opt/trieur\",[\"systemctl\",\"restart\",\"trieur\"],\"\",300,\"q3Jx0vYk2m8m7J8aQe4m7Q\",1795000000]",
+      "sha256": "470ca2c01c5214d25c7e706b11b4685f22758b296d86be5e95ebb2eb97849064"
+    },
+    {
+      "name": "sudo-quoting-and-umlaut",
+      "values": [
+        "sesame/sudo/v1",
+        "0b9f3c3e-2f0a-4d39-9a4e-6f1f8c2d7a10",
+        "hs-gallery",
+        "root",
+        "/opt/trieur",
+        [
+          "sh",
+          "-c",
+          "echo \"a\\b\" \u003e /tmp/x; ls 'ü'"
+        ],
+        "",
+        300,
+        "q3Jx0vYk2m8m7J8aQe4m7Q",
+        1795000000
+      ],
+      "canonical": "[\"sesame/sudo/v1\",\"0b9f3c3e-2f0a-4d39-9a4e-6f1f8c2d7a10\",\"hs-gallery\",\"root\",\"/opt/trieur\",[\"sh\",\"-c\",\"echo \\\"a\\\\b\\\" \u003e /tmp/x; ls 'ü'\"],\"\",300,\"q3Jx0vYk2m8m7J8aQe4m7Q\",1795000000]",
+      "sha256": "fa0c755a0b90ea5cb953b2cf153518983c7e6821359b6ab82142362c87b7919d"
+    },
+    {
+      "name": "fill",
+      "values": [
+        "sesame/fill/v1",
+        "7d4c1a52-8a8e-4a37-8f0e-2b0f0f6c1c11",
+        "trieur",
+        "a1b2-c3d4-e5f6-0718-293a",
+        [
+          [
+            "f-1",
+            "00ff"
+          ],
+          [
+            "f-2",
+            "ee11"
+          ]
+        ]
+      ],
+      "canonical": "[\"sesame/fill/v1\",\"7d4c1a52-8a8e-4a37-8f0e-2b0f0f6c1c11\",\"trieur\",\"a1b2-c3d4-e5f6-0718-293a\",[[\"f-1\",\"00ff\"],[\"f-2\",\"ee11\"]]]",
+      "sha256": "41578ea68bb0f852414c5988ed5db25760ca4c14abc464526c1f1d649f6d757d"
+    },
+    {
+      "name": "target",
+      "values": [
+        "sesame/target/v2",
+        "r-1",
+        "trieur",
+        "hs-gallery",
+        "pk_b64u",
+        0
+      ],
+      "canonical": "[\"sesame/target/v2\",\"r-1\",\"trieur\",\"hs-gallery\",\"pk_b64u\",0]",
+      "sha256": "70965d48d52382c5b9e37309394ce6ccda6322f2e1dd6e7be53d499cfb2bf449"
+    },
+    {
+      "name": "target-passbubble",
+      "values": [
+        "sesame/target/v2",
+        "r-2",
+        "stripe-sync",
+        "hs-gallery",
+        "pk_b64u",
+        1
+      ],
+      "canonical": "[\"sesame/target/v2\",\"r-2\",\"stripe-sync\",\"hs-gallery\",\"pk_b64u\",1]",
+      "sha256": "7e3349892766e77daf6faea41e07f042c95515953dfcfa7930a096397cd9c05a"
+    },
+    {
+      "name": "secret-aad-v2",
+      "values": [
+        "sesame/secret/v2",
+        "7d4c1a52-8a8e-4a37-8f0e-2b0f0f6c1c11",
+        "stripe-sync",
+        "f-1",
+        "stripe_key",
+        "0f1e2d3c-4b5a-6978-8796-a5b4c3d2e1f0",
+        "Secret Key"
+      ],
+      "canonical": "[\"sesame/secret/v2\",\"7d4c1a52-8a8e-4a37-8f0e-2b0f0f6c1c11\",\"stripe-sync\",\"f-1\",\"stripe_key\",\"0f1e2d3c-4b5a-6978-8796-a5b4c3d2e1f0\",\"Secret Key\"]",
+      "sha256": "a3ce1202f4894b71d5133d8acb5d0555010ff22825b413fe77ebab682c71e762"
+    },
+    {
+      "name": "secret-aad-v2-typed",
+      "values": [
+        "sesame/secret/v2",
+        "7d4c1a52-8a8e-4a37-8f0e-2b0f0f6c1c11",
+        "stripe-sync",
+        "f-1",
+        "stripe_key",
+        "",
+        "Secret Key"
+      ],
+      "canonical": "[\"sesame/secret/v2\",\"7d4c1a52-8a8e-4a37-8f0e-2b0f0f6c1c11\",\"stripe-sync\",\"f-1\",\"stripe_key\",\"\",\"Secret Key\"]",
+      "sha256": "f41ab5582d9f3ae5dc50f48f3dac4635473f36bcf240e9d1db140d1c95565173"
+    },
+    {
+      "name": "device",
+      "values": [
+        "sesame/device/v1",
+        "d-1",
+        "Linux-Claude",
+        "K7PX-3M2Q"
+      ],
+      "canonical": "[\"sesame/device/v1\",\"d-1\",\"Linux-Claude\",\"K7PX-3M2Q\"]",
+      "sha256": "8010e4fd6d44b3b8017c20c995008e9541bd6ed54ed70a0e15aa1db0af257db3"
+    },
+    {
+      "name": "freeze",
+      "values": [
+        "sesame/freeze/v1",
+        "n-1",
+        1795000001
+      ],
+      "canonical": "[\"sesame/freeze/v1\",\"n-1\",1795000001]",
+      "sha256": "0ffa4f49689010f96c5850ba334a810c148e39985cb7a09d914217c5c1d32032"
+    },
+    {
+      "name": "unfreeze",
+      "values": [
+        "sesame/unfreeze/v1",
+        "n-2",
+        1795000002
+      ],
+      "canonical": "[\"sesame/unfreeze/v1\",\"n-2\",1795000002]",
+      "sha256": "15b6496e1d075b6050f3e5f6360f3783627fbe166126105de9404935b00e8dd9"
+    },
+    {
+      "name": "empty-nested",
+      "values": [
+        "x",
+        [],
+        0,
+        -5
+      ],
+      "canonical": "[\"x\",[],0,-5]",
+      "sha256": "63d486bdbf66bb40885ec7697921721eb08a499ceed47b6bcc55dfa084894616"
+    }
+  ],
+  "invalid_text": [
+    "tab\there",
+    "new\nline",
+    "bidi‮evil",
+    "zero​width",
+    "nbsp space",
+    "combining é",
+    "private ",
+    "bom﻿",
+    "line\u2028sep",
+    "del",
+    "replacement �"
+  ]
+}

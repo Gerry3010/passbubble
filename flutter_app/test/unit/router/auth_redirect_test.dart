@@ -37,6 +37,14 @@ void main() {
       expect(_redirect(_locked, '/settings'), '/unlock?from=%2Fsettings');
     });
 
+    test('a sésame app link becomes its path, and unlocking returns to it', () {
+      const id = '2609143a-e35e-4e97-9bc4-a7e0ee40e56a';
+      expect(_redirect(_unlocked, 'passbubble://open/sesame/$id'), '/sesame/$id');
+      expect(_redirect(_locked, '/sesame/$id'), '/unlock?from=%2Fsesame%2F$id');
+      expect(_redirect(_unlocked, '/unlock?from=%2Fsesame%2F$id'), '/sesame/$id');
+      expect(_redirect(_unlocked, '/sesame/$id'), isNull);
+    });
+
     test('the vault list needs no from', () {
       expect(_redirect(_locked, '/entries'), '/unlock');
       expect(_redirect(_loggedOut, '/entries'), '/login');
