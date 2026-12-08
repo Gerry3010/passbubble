@@ -13,6 +13,7 @@
 // You should have received a copy of the GNU Affero General Public License
 // along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -28,6 +29,7 @@ import 'autofill_settings_tile.dart';
 import 'biometric_settings_tile.dart';
 import 'generator_settings_tile.dart';
 import 'pin_settings_tile.dart';
+import 'sesame_probe_screen.dart';
 import 'post_quantum_tile.dart';
 import 'providers/version_provider.dart';
 import 'tray_settings_tile.dart';
@@ -108,6 +110,17 @@ class SettingsScreen extends ConsumerWidget {
           ),
           const BiometricSettingsTile(),
           const AutofillSettingsTile(),
+          // Feasibility probe for sésame approvals in the app; never in release builds.
+          if (!kReleaseMode)
+            ListTile(
+              leading: const Icon(Icons.bug_report_outlined),
+              title: const Text('sésame passkey probe'),
+              subtitle: const Text('Debug build only'),
+              trailing: const Icon(Icons.chevron_right),
+              onTap: () => Navigator.of(context).push(
+                MaterialPageRoute(builder: (_) => const SesameProbeScreen()),
+              ),
+            ),
 
           const Divider(),
 
