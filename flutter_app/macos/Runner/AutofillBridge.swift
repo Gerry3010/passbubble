@@ -52,6 +52,13 @@ final class AutofillBridge {
   func attach(to controller: FlutterViewController) {
     let ch = FlutterMethodChannel(name: channelName, binaryMessenger: controller.engine.binaryMessenger)
     channel = ch
+    // The identity store accepts identities only while Passbubble is enabled
+    // as a provider. Enabling it after the vault was unlocked left the store
+    // empty until the next sync, so register again whenever the app comes
+    // back to the front (a no-op while locked, see buildIdentities).
+    NotificationCenter.default.addObserver(
+      forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main
+    ) { [weak self] _ in self?.registerIdentities() }
     ch.setMethodCallHandler { [weak self] call, result in
       guard let self = self else { result(nil); return }
       let args = call.arguments as? [String: Any]
@@ -228,9 +235,19 @@ final class AutofillBridge {
     identityTask = Task { @MainActor [weak self] in
       await previous?.value
       guard let self = self, generation == self.identityGeneration else { return }
-      guard await ASCredentialIdentityStore.shared.state().isEnabled else { return }
+      guard await ASCredentialIdentityStore.shared.state().isEnabled else {
+        NSLog("Passbubble: AutoFill provider not enabled, identities not registered")
+        return
+      }
       guard let identities = self.buildIdentities() else { return }
-      try? await ASCredentialIdentityStore.shared.replaceCredentialIdentities(identities)
+      do {
+        try await ASCredentialIdentityStore.shared.replaceCredentialIdentities(identities)
+        let kinds = Dictionary(grouping: identities) { String(describing: type(of: $0)) }
+          .map { "\($0.key)=\($0.value.count)" }.sorted().joined(separator: " ")
+        NSLog("Passbubble: registered \(identities.count) AutoFill identities (\(kinds))")
+      } catch {
+        NSLog("Passbubble: registering AutoFill identities failed: \(error)")
+      }
     }
   }
 
