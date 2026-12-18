@@ -14,6 +14,7 @@
 		78A318202AECB46A00862997 /* FlutterGeneratedPluginSwiftPackage in Frameworks */ = {isa = PBXBuildFile; productRef = 78A3181F2AECB46A00862997 /* FlutterGeneratedPluginSwiftPackage */; };
 		88B832462FE99069009CDB0D /* AuthenticationServices.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 88B832452FE99069009CDB0D /* AuthenticationServices.framework */; };
 		88B832512FE99069009CDB0D /* PassbubbleAutofill.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = 88B832442FE99069009CDB0D /* PassbubbleAutofill.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
+		8FBA4B1AC59441EFAA6C43AE /* SesamePasskey.swift in Sources */ = {isa = PBXBuildFile; fileRef = 614D2039A0ACF79BFFA299BB /* SesamePasskey.swift */; };
 		97C146FC1CF9000F007C117D /* Main.storyboard in Resources */ = {isa = PBXBuildFile; fileRef = 97C146FA1CF9000F007C117D /* Main.storyboard */; };
 		97C146FE1CF9000F007C117D /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 97C146FD1CF9000F007C117D /* Assets.xcassets */; };
 		97C147011CF9000F007C117D /* LaunchScreen.storyboard in Resources */ = {isa = PBXBuildFile; fileRef = 97C146FF1CF9000F007C117D /* LaunchScreen.storyboard */; };
@@ -73,6 +74,7 @@
 		33F2D18752F76FEBC398DC48 /* Pods-RunnerTests.release.xcconfig */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.xcconfig; name = "Pods-RunnerTests.release.xcconfig"; path = "Target Support Files/Pods-RunnerTests/Pods-RunnerTests.release.xcconfig"; sourceTree = "<group>"; };
 		3B3967151E833CAA004F5970 /* AppFrameworkInfo.plist */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = text.plist.xml; name = AppFrameworkInfo.plist; path = Flutter/AppFrameworkInfo.plist; sourceTree = "<group>"; };
 		50FEFDB8D6BBF498DEEBE1B0 /* AppIcon.icon */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = folder.iconcomposer.icon; path = AppIcon.icon; sourceTree = "<group>"; };
+		614D2039A0ACF79BFFA299BB /* SesamePasskey.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = SesamePasskey.swift; sourceTree = "<group>"; };
 		6EC34221B3236B24D2056CCF /* Pods-RunnerTests.debug.xcconfig */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.xcconfig; name = "Pods-RunnerTests.debug.xcconfig"; path = "Target Support Files/Pods-RunnerTests/Pods-RunnerTests.debug.xcconfig"; sourceTree = "<group>"; };
 		74858FAD1ED2DC5600515810 /* Runner-Bridging-Header.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = "Runner-Bridging-Header.h"; sourceTree = "<group>"; };
 		74858FAE1ED2DC5600515810 /* AppDelegate.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = AppDelegate.swift; sourceTree = "<group>"; };
@@ -212,6 +214,7 @@
 				74858FAE1ED2DC5600515810 /* AppDelegate.swift */,
 				74858FAD1ED2DC5600515810 /* Runner-Bridging-Header.h */,
 				50FEFDB8D6BBF498DEEBE1B0 /* AppIcon.icon */,
+				614D2039A0ACF79BFFA299BB /* SesamePasskey.swift */,
 			);
 			path = Runner;
 			sourceTree = "<group>";
@@ -491,6 +494,7 @@
 			files = (
 				74858FAF1ED2DC5600515810 /* AppDelegate.swift in Sources */,
 				1498D2341E8E89220040F4C2 /* GeneratedPluginRegistrant.m in Sources */,
+				8FBA4B1AC59441EFAA6C43AE /* SesamePasskey.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

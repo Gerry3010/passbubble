@@ -45,6 +45,9 @@ import Security
   private var cacheItemProtected: [String: Bool] = [:]
   private var handledImportTokens = Set<UUID>()
 
+  /// Signs sésame approvals with the user's sésame passkey (docs/sesame.md).
+  private var sesamePasskey: SesamePasskey?
+
   override func application(
     _ application: UIApplication,
     didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]?
@@ -52,6 +55,7 @@ import Security
     GeneratedPluginRegistrant.register(with: self)
 
     if let controller = window?.rootViewController as? FlutterViewController {
+      sesamePasskey = SesamePasskey(messenger: controller.binaryMessenger, window: window)
       let channel = FlutterMethodChannel(name: channelName,
                                          binaryMessenger: controller.binaryMessenger)
       autofillChannel = channel
