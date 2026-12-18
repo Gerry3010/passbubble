@@ -324,12 +324,9 @@ final class CredentialProviderViewController: ASCredentialProviderViewController
     /// one-time-code), and macOS has no "insert text". Sending the code as
     /// the user name puts it into the focused field.
     private func fillCode(_ entry: Credential) {
+        // Only reached for login requests: in a code request the list fills
+        // codes through `fill`.
         guard let code = entry.otp?.code() else { NSSound.beep(); return }
-        if #available(macOS 15.0, *), mode == .oneTimeCode {
-            extensionContext.completeOneTimeCodeRequest(
-                using: ASOneTimeCodeCredential(code: code), completionHandler: nil)
-            return
-        }
         extensionContext.completeRequest(
             withSelectedCredential: ASPasswordCredential(user: code, password: ""),
             completionHandler: nil)
@@ -527,7 +524,7 @@ final class MessageViewController: NSViewController {
 // MARK: - Entry list
 
 final class EntryListViewController: NSViewController, NSTableViewDataSource, NSTableViewDelegate,
-                                     NSSearchFieldDelegate {
+                                     NSSearchFieldDelegate, NSMenuDelegate {
     private enum Row {
         case header(String)
         case passkey(PasskeyRecord)
@@ -588,7 +585,10 @@ final class EntryListViewController: NSViewController, NSTableViewDataSource, NS
         table.doubleAction = #selector(activateSelected(_:))
         table.onReturn = { [weak self] in self?.activateSelected() }
         table.onOptionReturn = { [weak self] in self?.fillCodeSelected() }
-        table.menu = makeMenu()
+        let menu = NSMenu()
+        menu.delegate = self
+        menu.autoenablesItems = false
+        table.menu = menu
 
         let scroll = NSScrollView()
         scroll.documentView = table
@@ -762,18 +762,41 @@ final class EntryListViewController: NSViewController, NSTableViewDataSource, NS
         rebuild(query: search.stringValue)
     }
 
-    // MARK: Copy menu
+    // MARK: Context menu
 
-    private func makeMenu() -> NSMenu {
-        let menu = NSMenu()
-        menu.addItem(withTitle: "Fill Login", action: #selector(activateSelected(_:)), keyEquivalent: "")
-        menu.addItem(withTitle: "Fill 2FA Code", action: #selector(fillCodeSelected(_:)), keyEquivalent: "")
-        menu.addItem(.separator())
-        menu.addItem(withTitle: "Copy Username", action: #selector(copyUsername), keyEquivalent: "")
-        menu.addItem(withTitle: "Copy Password", action: #selector(copyPassword), keyEquivalent: "")
-        menu.addItem(withTitle: "Copy Code", action: #selector(copyCode), keyEquivalent: "")
-        menu.items.forEach { $0.target = self }
-        return menu
+    /// Built per right-click, so it only offers what the row has: no "Fill
+    /// 2FA Code" without a code, and in a code request only code actions.
+    func menuNeedsUpdate(_ menu: NSMenu) {
+        menu.removeAllItems()
+        let row = targetRow(NSMenuItem())
+        guard row >= 0, row < rows.count else { return }
+        func add(_ title: String, _ action: Selector) {
+            menu.addItem(withTitle: title, action: action, keyEquivalent: "").target = self
+        }
+        switch rows[row] {
+        case .header:
+            return
+        case .passkey:
+            add("Use Passkey", #selector(activateSelected(_:)))
+        case .entry(let e):
+            let hasCode = e.otp != nil
+            if mode == .oneTimeCode {
+                add("Fill Code", #selector(activateSelected(_:)))
+            } else {
+                if !e.username.isEmpty || !e.password.isEmpty {
+                    add("Fill Login", #selector(activateSelected(_:)))
+                }
+                if hasCode { add("Fill 2FA Code", #selector(fillCodeSelected(_:))) }
+            }
+            let copies: [(String, Selector, Bool)] = [
+                ("Copy Username", #selector(copyUsername), !e.username.isEmpty),
+                ("Copy Password", #selector(copyPassword), !e.password.isEmpty),
+                ("Copy Code", #selector(copyCode), hasCode),
+            ]
+            let available = copies.filter { $0.2 }
+            if !available.isEmpty, !menu.items.isEmpty { menu.addItem(.separator()) }
+            available.forEach { add($0.0, $0.1) }
+        }
     }
 
     private var clickedEntry: Credential? {
