@@ -105,17 +105,10 @@ enum PasskeyStore {
 
     // MARK: Keychain
 
+    /// `autofill_passkeys` is behind Face ID / passcode; VaultCache reads it
+    /// with the unlocked context (or not at all while locked).
     static func keychainGet(account: String) -> Data? {
-        let query: [CFString: Any] = [
-            kSecClass: kSecClassGenericPassword,
-            kSecAttrService: PasskeyKeychain.appGroup,
-            kSecAttrAccount: account,
-            kSecReturnData: true,
-            kSecAttrAccessGroup: PasskeyKeychain.appGroup,
-        ]
-        var result: CFTypeRef?
-        guard SecItemCopyMatching(query as CFDictionary, &result) == errSecSuccess else { return nil }
-        return result as? Data
+        VaultCache.data(account: account)
     }
 
     @discardableResult
