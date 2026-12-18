@@ -27,6 +27,10 @@ import Security
   private let kAppGroup = "group.net.geraldhofbauer.passbubble"
   private let channelName = "net.geraldhofbauer.passbubble/autofill"
 
+  /// Serialises identity-store replacements; see registerIdentities().
+  private var identityGeneration = 0
+  private var identityTask: Task<Void, Never>?
+
   override func application(
     _ application: UIApplication,
     didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]?
@@ -130,6 +134,22 @@ import Security
   /// syncing one never drops the others.
   private func registerIdentities() {
     guard #available(iOS 17.0, *) else { return } // generic identity API
+    // iosSyncCredentials and syncPasskeys arrive back to back. Chain the
+    // replacements and let only the newest call write, reading the keychain
+    // when it runs, so an older snapshot can never win.
+    identityGeneration += 1
+    let generation = identityGeneration
+    let previous = identityTask
+    identityTask = Task { @MainActor [weak self] in
+      await previous?.value
+      guard let self = self, generation == self.identityGeneration else { return }
+      guard await ASCredentialIdentityStore.shared.state().isEnabled else { return }
+      try? await ASCredentialIdentityStore.shared.replaceCredentialIdentities(self.buildIdentities())
+    }
+  }
+
+  @available(iOS 17.0, *)
+  private func buildIdentities() -> [ASCredentialIdentity] {
     let creds = keychainGet(account: "autofill_credentials")
       .flatMap { try? JSONDecoder().decode([Cred].self, from: $0) } ?? []
     let passkeys = ["autofill_passkeys", "pending_passkeys"].flatMap { account -> [[String: Any]] in
@@ -137,40 +157,37 @@ import Security
             let arr = try? JSONSerialization.jsonObject(with: d) as? [[String: Any]] else { return [] }
       return arr
     }
-    ASCredentialIdentityStore.shared.getState { state in
-      guard state.isEnabled else { return }
-      var identities: [ASCredentialIdentity] = []
-      for c in creds {
-        guard let host = Self.host(from: c.url) else { continue }
-        let svc = ASCredentialServiceIdentifier(identifier: host, type: .domain)
-        // A passkey-only entry has no password and must not be offered as one.
-        if !c.password.isEmpty {
-          identities.append(ASPasswordCredentialIdentity(
-            serviceIdentifier: svc, user: c.username, recordIdentifier: c.id))
-        }
-        if #available(iOS 18.0, *), !c.totp.isEmpty {
-          identities.append(ASOneTimeCodeCredentialIdentity(
-            serviceIdentifier: svc,
-            label: c.name.isEmpty ? (c.username.isEmpty ? host : c.username) : c.name,
-            recordIdentifier: c.id))
-        }
+    var identities: [ASCredentialIdentity] = []
+    for c in creds {
+      guard let host = Self.host(from: c.url) else { continue }
+      let svc = ASCredentialServiceIdentifier(identifier: host, type: .domain)
+      // A passkey-only entry has no password and must not be offered as one.
+      if !c.password.isEmpty {
+        identities.append(ASPasswordCredentialIdentity(
+          serviceIdentifier: svc, user: c.username, recordIdentifier: c.id))
       }
-      var seen = Set<String>()
-      for p in passkeys {
-        guard let rp = (p["rp_id"] as? String)?.lowercased(), !rp.isEmpty,
-              let idStr = p["credential_id"] as? String, seen.insert(Self.b64url(idStr)).inserted,
-              let credId = Self.b64urlDecode(idStr),
-              let handle = Self.b64urlDecode((p["user_handle"] as? String) ?? "") else { continue }
-        let entryId = (p["entry_id"] as? String).flatMap { $0.isEmpty ? nil : $0 }
-        identities.append(ASPasskeyCredentialIdentity(
-          relyingPartyIdentifier: rp,
-          userName: (p["user_name"] as? String) ?? "",
-          credentialID: credId,
-          userHandle: handle,
-          recordIdentifier: entryId))
+      if #available(iOS 18.0, *), !c.totp.isEmpty {
+        identities.append(ASOneTimeCodeCredentialIdentity(
+          serviceIdentifier: svc,
+          label: c.name.isEmpty ? (c.username.isEmpty ? host : c.username) : c.name,
+          recordIdentifier: c.id))
       }
-      Task { try? await ASCredentialIdentityStore.shared.replaceCredentialIdentities(identities) }
     }
+    var seen = Set<String>()
+    for p in passkeys {
+      guard let rp = (p["rp_id"] as? String)?.lowercased(), !rp.isEmpty,
+            let idStr = p["credential_id"] as? String, seen.insert(Self.b64url(idStr)).inserted,
+            let credId = Self.b64urlDecode(idStr),
+            let handle = Self.b64urlDecode((p["user_handle"] as? String) ?? "") else { continue }
+      let entryId = (p["entry_id"] as? String).flatMap { $0.isEmpty ? nil : $0 }
+      identities.append(ASPasskeyCredentialIdentity(
+        relyingPartyIdentifier: rp,
+        userName: (p["user_name"] as? String) ?? "",
+        credentialID: credId,
+        userHandle: handle,
+        recordIdentifier: entryId))
+    }
+    return identities
   }
 
   private static func b64url(_ s: String) -> String {

@@ -16,8 +16,6 @@
 				<true/>
 				<key>ProvidesTextToInsert</key>
 				<true/>
-				<key>ProvidesTextToInsert</key>
-				<true/>
 			</dict>
 		</dict>
 		<key>NSExtensionMainStoryboard</key>

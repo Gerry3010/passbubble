@@ -124,9 +124,12 @@ class CredentialProviderViewController: ASCredentialProviderViewController, Prov
             userName: identity.userName,
             alreadySaved: alreadySaved,
             onSave: { [weak self] in self?.registerPasskey(request: request, identity: identity) },
-            onCancel: { [weak self] in
+            onClose: { [weak self] confirmed in
                 guard let self = self else { return }
-                if alreadySaved, #available(iOS 18.0, *) {
+                // The site may learn about the match only once the user
+                // confirmed it with "OK"; closing must not reveal which
+                // credential ids the vault holds.
+                if alreadySaved, confirmed, #available(iOS 18.0, *) {
                     self.cancel(with: .matchedExcludedCredential)
                 } else {
                     self.cancel(with: .userCanceled)
@@ -213,7 +216,8 @@ class CredentialProviderViewController: ASCredentialProviderViewController, Prov
                 identifier: identity.relyingPartyIdentifier, type: .domain)]
             mode = .password
             showList()
-            if let rec = PasskeyStore.find(credentialId: identity.credentialID) {
+            if let rec = PasskeyStore.find(credentialId: identity.credentialID),
+               rec.rpId == identity.relyingPartyIdentifier.lowercased() {
                 usePasskey(rec)
             }
             return
@@ -309,9 +313,13 @@ class CredentialProviderViewController: ASCredentialProviderViewController, Prov
             return
         }
         let who = passkey.userName.isEmpty ? ctx.rpId : passkey.userName
-        UserVerification.verify(reason: "Sign in to \(ctx.rpId) as \(who)") { [weak self] ok in
+        UserVerification.verify(reason: "Sign in to \(ctx.rpId) as \(who)") { [weak self] outcome in
             guard let self = self else { return }
-            guard ok else { return }   // stay on the list; the user can retry or close
+            switch outcome {
+            case .verified: break
+            case .cancelled: return   // stay on the list; the user can retry or close
+            case .unavailable: self.failWithoutPasscode(); return
+            }
             do {
                 let a = try PasskeyCrypto.assert(rpId: ctx.rpId, clientDataHash: ctx.clientDataHash, key: key)
                 let credential = ASPasskeyAssertionCredential(
@@ -331,8 +339,13 @@ class CredentialProviderViewController: ASCredentialProviderViewController, Prov
     @available(iOS 17.0, *)
     private func registerPasskey(request: ASPasskeyCredentialRequest, identity: ASPasskeyCredentialIdentity) {
         let rpId = identity.relyingPartyIdentifier
-        UserVerification.verify(reason: "Save a passkey for \(rpId) in Passbubble") { [weak self] ok in
-            guard let self = self, ok else { return }
+        UserVerification.verify(reason: "Save a passkey for \(rpId) in Passbubble") { [weak self] outcome in
+            guard let self = self else { return }
+            switch outcome {
+            case .verified: break
+            case .cancelled: return   // stay on the sheet; the user can retry or close
+            case .unavailable: self.failWithoutPasscode(); return
+            }
             let created = PasskeyCrypto.create(
                 rpId: rpId, userName: identity.userName, userHandle: identity.userHandle)
             // Save before answering the site: it must never register a
@@ -355,6 +368,15 @@ class CredentialProviderViewController: ASCredentialProviderViewController, Prov
                 clientDataHash: request.clientDataHash,
                 credentialID: created.credentialId,
                 attestationObject: created.attestationObject))
+        }
+    }
+
+    /// Passkeys need user verification; without a device passcode there is
+    /// nothing to verify against. Tell the user and fail, so the site can
+    /// fall back to another sign-in method.
+    private func failWithoutPasscode() {
+        showAlert("Device passcode needed", "Set a device passcode to use passkeys in Passbubble.") {
+            self.cancel(with: .failed)
         }
     }
 
@@ -589,15 +611,16 @@ final class PasskeyRegistrationViewController: UIViewController {
     private let userName: String
     private let alreadySaved: Bool
     private let onSave: () -> Void
-    private let onCancel: () -> Void
+    /// `true` only for "OK" on the already-saved screen.
+    private let onClose: (_ confirmed: Bool) -> Void
 
     init(rpId: String, userName: String, alreadySaved: Bool,
-         onSave: @escaping () -> Void, onCancel: @escaping () -> Void) {
+         onSave: @escaping () -> Void, onClose: @escaping (_ confirmed: Bool) -> Void) {
         self.rpId = rpId
         self.userName = userName
         self.alreadySaved = alreadySaved
         self.onSave = onSave
-        self.onCancel = onCancel
+        self.onClose = onClose
         super.init(nibName: nil, bundle: nil)
     }
 
@@ -637,7 +660,7 @@ final class PasskeyRegistrationViewController: UIViewController {
         primary.backgroundColor = .systemTeal
         primary.layer.cornerRadius = 14
         primary.heightAnchor.constraint(equalToConstant: 52).isActive = true
-        primary.addTarget(self, action: alreadySaved ? #selector(cancelTapped) : #selector(saveTapped),
+        primary.addTarget(self, action: alreadySaved ? #selector(confirmTapped) : #selector(saveTapped),
                           for: .touchUpInside)
 
         let stack = UIStackView(arrangedSubviews: [icon, titleLabel, body, primary])
@@ -660,7 +683,8 @@ final class PasskeyRegistrationViewController: UIViewController {
     }
 
     @objc private func saveTapped() { onSave() }
-    @objc private func cancelTapped() { onCancel() }
+    @objc private func confirmTapped() { onClose(true) }
+    @objc private func cancelTapped() { onClose(false) }
 }
 
 private extension UIFont {
@@ -674,17 +698,20 @@ private extension UIFont {
 
 
 enum UserVerification {
+    enum Outcome { case verified, cancelled, unavailable }
+
     /// Face ID / Touch ID with passcode fallback. Calls back on the main queue.
-    static func verify(reason: String, completion: @escaping (Bool) -> Void) {
+    /// `.unavailable` means no device passcode is set, so nothing can be verified.
+    static func verify(reason: String, completion: @escaping (Outcome) -> Void) {
         let context = LAContext()
         var error: NSError?
         guard context.canEvaluatePolicy(.deviceOwnerAuthentication, error: &error) else {
-            // No passcode set at all: nothing to verify against.
-            DispatchQueue.main.async { completion(false) }
+            DispatchQueue.main.async { completion(.unavailable) }
             return
         }
-        context.evaluatePolicy(.deviceOwnerAuthentication, localizedReason: reason) { ok, _ in
-            DispatchQueue.main.async { completion(ok) }
+        context.evaluatePolicy(.deviceOwnerAuthentication, localizedReason: reason) { ok, err in
+            let passcodeGone = (err as? LAError)?.code == .passcodeNotSet
+            DispatchQueue.main.async { completion(ok ? .verified : (passcodeGone ? .unavailable : .cancelled)) }
         }
     }
 }
