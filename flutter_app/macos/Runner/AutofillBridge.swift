@@ -17,6 +17,7 @@ import AuthenticationServices
 import Cocoa
 import FlutterMacOS
 import LocalAuthentication
+import os
 import Security
 
 /// macOS side of the `net.geraldhofbauer.passbubble/autofill` channel. Same
@@ -26,6 +27,9 @@ import Security
 /// App Group). Also receives Credential Exchange imports from Passwords.
 final class AutofillBridge {
   static let shared = AutofillBridge()
+
+  /// Diagnostics only (counts, status codes, error texts), never entry data.
+  private static let log = Logger(subsystem: "net.geraldhofbauer.passbubble", category: "autofill")
 
   private let channelName = "net.geraldhofbauer.passbubble/autofill"
   /// Kept as the item service so both platforms use one schema.
@@ -110,7 +114,7 @@ final class AutofillBridge {
     }
     let raw = activity.userInfo?[ASCredentialImportToken]
     guard let token = (raw as? UUID) ?? (raw as? String).flatMap(UUID.init(uuidString:)) else {
-      NSLog("Passbubble: credential exchange activity without a token")
+      Self.log.notice("Passbubble: credential exchange activity without a token")
       showImportFailure("The export did not include an import token.")
       return true
     }
@@ -127,7 +131,7 @@ final class AutofillBridge {
         let json = String(decoding: try encoder.encode(exported), as: UTF8.self)
         self?.deliverCredentialExchange(json)
       } catch {
-        NSLog("Passbubble: credential import failed: \(error)")
+        Self.log.notice("Passbubble: credential import failed: \(error, privacy: .public)")
         self?.showImportFailure(error.localizedDescription)
       }
     }
@@ -149,7 +153,7 @@ final class AutofillBridge {
     NSApp.activate(ignoringOtherApps: true)
     channel.invokeMethod("credentialExchangeReceived", arguments: json) { result in
       if let error = result as? FlutterError {
-        NSLog("Passbubble: credentialExchangeReceived failed: \(error.code) \(error.message ?? "")")
+        Self.log.notice("Passbubble: credentialExchangeReceived failed: \(error.code, privacy: .public) \(error.message ?? "", privacy: .public)")
         if error.code == "bad-args" {
           self.showImportFailure("The exported data could not be read.")
         } else {
@@ -236,17 +240,20 @@ final class AutofillBridge {
       await previous?.value
       guard let self = self, generation == self.identityGeneration else { return }
       guard await ASCredentialIdentityStore.shared.state().isEnabled else {
-        NSLog("Passbubble: AutoFill provider not enabled, identities not registered")
+        Self.log.notice("Passbubble: AutoFill provider not enabled, identities not registered")
         return
       }
-      guard let identities = self.buildIdentities() else { return }
+      guard let identities = self.buildIdentities() else {
+        Self.log.notice("Passbubble: cache locked, identities left as they are")
+        return
+      }
       do {
         try await ASCredentialIdentityStore.shared.replaceCredentialIdentities(identities)
         let kinds = Dictionary(grouping: identities) { String(describing: type(of: $0)) }
           .map { "\($0.key)=\($0.value.count)" }.sorted().joined(separator: " ")
-        NSLog("Passbubble: registered \(identities.count) AutoFill identities (\(kinds))")
+        Self.log.notice("Passbubble: registered \(identities.count, privacy: .public) AutoFill identities (\(kinds, privacy: .public))")
       } catch {
-        NSLog("Passbubble: registering AutoFill identities failed: \(error)")
+        Self.log.notice("Passbubble: registering AutoFill identities failed: \(error, privacy: .public)")
       }
     }
   }
@@ -349,7 +356,7 @@ final class AutofillBridge {
       add[kSecAttrAccessControl] = access
       let status = SecItemAdd(add as CFDictionary, nil)
       if status == errSecSuccess { return true }
-      NSLog("Passbubble: protected keychain write of \(account) failed: \(status)")
+      Self.log.notice("Passbubble: protected keychain write of \(account, privacy: .public) failed: \(status, privacy: .public)")
     }
     var add = base
     add[kSecValueData] = data
@@ -358,7 +365,7 @@ final class AutofillBridge {
       : kSecAttrAccessibleAfterFirstUnlock
     let status = SecItemAdd(add as CFDictionary, nil)
     if status != errSecSuccess {
-      NSLog("Passbubble: keychain write of \(account) failed: \(status)")
+      Self.log.notice("Passbubble: keychain write of \(account, privacy: .public) failed: \(status, privacy: .public)")
     }
     return false
   }
