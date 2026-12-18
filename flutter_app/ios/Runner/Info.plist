@@ -6,14 +6,13 @@
 	<string>$(DEVELOPMENT_LANGUAGE)</string>
 	<key>CFBundleDisplayName</key>
 	<string>Passbubble</string>
-	<!-- Export compliance: Passbubble uses standard, non-exempt encryption
-	     (AES-256, X25519, HKDF, ML-KEM/Kyber per FIPS 203) as its core function,
-	     in addition to Apple's OS crypto. This suppresses the per-build Xcode
-	     dialog. The app qualifies for the mass-market exemption (ECCN 5D992.c);
-	     an annual self-classification report to BIS + email to NSA is still
-	     required. Not exempt -> declared true. -->
-	<key>ITSAppUsesNonExemptEncryption</key>
-	<true/>
+	<!-- Export compliance: ITSAppUsesNonExemptEncryption is deliberately NOT set.
+	     Passbubble uses standard, non-exempt encryption (AES-256, X25519, HKDF,
+	     ML-KEM/Kyber per FIPS 203) beyond Apple's OS crypto, so "false" would be
+	     wrong. "true" without an ITSEncryptionExportComplianceCode makes App Store
+	     Connect reject the upload (ITMS-90592). Without the key, ASC asks once per
+	     build ("Missing Compliance"): standard algorithms, mass-market (5D992.c),
+	     France: No. The annual BIS/NSA self-classification report is still due. -->
 	<key>NSFaceIDUsageDescription</key>
 	<string>Passbubble uses Face ID to unlock your vault and authorize access to your stored passwords.</string>
 	<key>NSPhotoLibraryUsageDescription</key>

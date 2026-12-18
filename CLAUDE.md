@@ -239,10 +239,14 @@ State at hand-off: iOS app shipped to TestFlight (v2.5.0 build 3); PRs open: mac
   (`DKAsset.location: CLLocation?`); left unset deliberately (unused) to avoid App Review questions.
 
 ### Export compliance (encryption) — SETTLED, do not re-answer wrong
-- `ITSAppUsesNonExemptEncryption` = **`true`** is now committed in both
-  `ios/Runner/Info.plist` and `macos/Runner/Info.plist` → the per-build Xcode
-  export-compliance dialog no longer appears. **Correct value: `true`, NOT `false`.**
-  Passbubble implements its own E2E crypto (AES-256, X25519, HKDF, ML-KEM/Kyber
+- **iOS: `ITSAppUsesNonExemptEncryption` is deliberately NOT set** in
+  `ios/Runner/Info.plist` (Gerry's decision, 2026-12-18). With `true` but no
+  `ITSEncryptionExportComplianceCode`, App Store Connect rejects the upload
+  (ITMS-90592). Without the key, ASC asks per build ("Missing Compliance") →
+  answer: standard algorithms, mass-market exemption, France **No**.
+  **Never set it to `false`** — that would be a false declaration.
+  `macos/Runner/Info.plist` still has `true`; revisit before the first Mac upload.
+- Passbubble implements its own E2E crypto (AES-256, X25519, HKDF, ML-KEM/Kyber
   FIPS 203) beyond OS APIs/HTTPS/Keychain, so it does *not* qualify for the simple
   "exempt" cases. Standard algorithms → **not** proprietary (Xcode dialog: pick
   option 2 "standard algorithms in addition to Apple's OS encryption", never 1/3/4).
