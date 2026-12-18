@@ -776,6 +776,31 @@ void main() {
     });
   }, skip: libExists ? false : 'native crypto lib not built ($_libPath)');
 
+  group('the job lists what it touched', () {
+    const file = 'name,url,username,password\n'
+        'Mail,https://mail.example.com,alice,new-pw\n'
+        'Shop,https://shop.example.com,bob,pw\n';
+
+    test('updated and created entries with their ids, in file order', () async {
+      final api = _FakeApi((await sharedEntry(existing)).entry);
+
+      final job = await import(api, file);
+
+      expect(job.entries.map((e) => (e.id, e.name, e.created)), [
+        ('e1', 'Mail', false),
+        ('new-id', 'Shop', true),
+      ]);
+    });
+
+    test('a skipped duplicate is not listed', () async {
+      final api = _FakeApi((await sharedEntry(existing)).entry);
+
+      final job = await import(api, file, dup: DupStrategy.skip);
+
+      expect(job.entries.map((e) => e.id), ['new-id']);
+    });
+  }, skip: libExists ? false : 'native crypto lib not built ($_libPath)');
+
   group('export', () {
     const tags = ['Work', 'client a'];
 
