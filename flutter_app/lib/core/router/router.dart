@@ -81,6 +81,9 @@ const _appRoots = {
   '/sesame',
 };
 
+/// A sésame request id as it may appear in an app link (a UUID).
+final _sesameRequestId = RegExp(r'^[A-Za-z0-9-]{1,64}$');
+
 /// Returns [raw] when it is an in-app location below [_appRoots], else null,
 /// so a crafted `from` cannot lead anywhere else.
 String? _validReturn(String? raw) {
@@ -118,9 +121,15 @@ String _withReturn(String target, Uri current) {
 /// location as `from`, and a successful unlock or login returns there.
 @visibleForTesting
 String? authRedirect(AuthState auth, Uri uri, {required bool apiConfigured}) {
-  // An app link from sésame arrives as the full URI; only its path counts.
+  // An app link arrives as the full URI. Any app or website can open one, so
+  // it may only lead to a sésame approval (`passbubble://open/sesame/<id>`);
+  // every other link lands on the vault list.
   if (uri.scheme == 'passbubble') {
-    return Uri(path: uri.path, query: uri.hasQuery ? uri.query : null).toString();
+    final segments = uri.pathSegments;
+    final isApproval = segments.length == 2 &&
+        segments[0] == 'sesame' &&
+        _sesameRequestId.hasMatch(segments[1]);
+    return isApproval ? '/sesame/${segments[1]}' : '/entries';
   }
   final path = uri.path;
   final isSetup = path.startsWith('/setup');

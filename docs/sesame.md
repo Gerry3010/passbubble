@@ -13,6 +13,8 @@ Gerrys sésame-Passkey frei. Der Entwurf dazu steht in sésame `docs/draft-passb
    `passbubble://open/sesame/<anfrage-id>`.
 2. Der Router macht daraus `/sesame/<anfrage-id>`; ist der Tresor gesperrt, kommt die App nach dem
    Entsperren dorthin zurück.
+   Jede App und jede Website kann einen `passbubble://`-Link öffnen. Deshalb führt der Router nur
+   diese Form auf eine Seite, jeder andere Link landet in der Eintragsliste.
 3. `SesameRequestScreen` lädt die Anfrage (`GET /api/app/secrets/<id>`), prüft den Fingerprint des
    Zielschlüssels selbst, entschlüsselt nur Einträge, deren Name oder ID passt, und zeigt je Feld
    den Treffer mit Länge und den letzten vier Zeichen.
