@@ -31,6 +31,13 @@ enum PasskeyKeychain {
     static let pending = "pending_passkeys"
 }
 
+/// A WebAuthn sign-in the system asked us to answer.
+struct PasskeyAssertionContext {
+    let rpId: String
+    let clientDataHash: Data
+    let allowed: [Data]
+}
+
 // MARK: - Record
 
 /// One passkey record. The raw dictionary is kept so unknown keys survive a
@@ -113,12 +120,7 @@ enum PasskeyStore {
 
     @discardableResult
     static func keychainSet(account: String, data: Data) -> Bool {
-        let base: [CFString: Any] = [
-            kSecClass: kSecClassGenericPassword,
-            kSecAttrService: PasskeyKeychain.appGroup,
-            kSecAttrAccount: account,
-            kSecAttrAccessGroup: PasskeyKeychain.appGroup,
-        ]
+        let base = VaultCache.baseQuery(account: account)
         let update: [CFString: Any] = [kSecValueData: data]
         var status = SecItemUpdate(base as CFDictionary, update as CFDictionary)
         if status == errSecItemNotFound {

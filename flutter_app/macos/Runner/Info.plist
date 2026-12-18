@@ -28,6 +28,14 @@
 	<string>$(FLUTTER_BUILD_NAME)</string>
 	<key>CFBundleVersion</key>
 	<string>$(FLUTTER_BUILD_NUMBER)</string>
+	<!-- Import from Passwords via Credential Exchange (macOS 26+). -->
+	<key>NSUserActivityTypes</key>
+	<array>
+		<string>ASCredentialExchangeActivity</string>
+	</array>
+	<!-- Keychain access group shared with the AutoFill extension. -->
+	<key>PBKeychainAccessGroup</key>
+	<string>$(AppIdentifierPrefix)net.geraldhofbauer.passbubble</string>
 	<key>LSMinimumSystemVersion</key>
 	<string>$(MACOSX_DEPLOYMENT_TARGET)</string>
 	<key>NSHumanReadableCopyright</key>

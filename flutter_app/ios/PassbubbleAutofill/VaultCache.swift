@@ -31,6 +31,31 @@ enum VaultCache {
     static let credentialsAccount = "autofill_credentials"
     static let passkeysAccount = "autofill_passkeys"
 
+    /// Keychain access group shared by the app and the extension. iOS uses
+    /// the App Group; macOS uses `$(AppIdentifierPrefix)net.geraldhofbauer.passbubble`,
+    /// put into the extension's Info.plist at build time.
+    #if os(macOS)
+    static let accessGroup = Bundle.main.object(forInfoDictionaryKey: "PBKeychainAccessGroup") as? String
+        ?? "ND9MT2PP6B.net.geraldhofbauer.passbubble"
+    #else
+    static let accessGroup = appGroup
+    #endif
+
+    /// The query identifying one item. On macOS the data protection keychain
+    /// is required, or the access control is not enforced.
+    static func baseQuery(account: String) -> [CFString: Any] {
+        var query: [CFString: Any] = [
+            kSecClass: kSecClassGenericPassword,
+            kSecAttrService: appGroup,
+            kSecAttrAccount: account,
+            kSecAttrAccessGroup: accessGroup,
+        ]
+        #if os(macOS)
+        query[kSecUseDataProtectionKeychain] = true
+        #endif
+        return query
+    }
+
     enum Read {
         case data(Data)
         case notFound
@@ -72,14 +97,9 @@ enum VaultCache {
             context = LAContext()
             context.interactionNotAllowed = true
         }
-        let query: [CFString: Any] = [
-            kSecClass: kSecClassGenericPassword,
-            kSecAttrService: appGroup,
-            kSecAttrAccount: account,
-            kSecReturnData: true,
-            kSecAttrAccessGroup: appGroup,
-            kSecUseAuthenticationContext: context,
-        ]
+        var query = baseQuery(account: account)
+        query[kSecReturnData] = true
+        query[kSecUseAuthenticationContext] = context
         var result: CFTypeRef?
         let status = SecItemCopyMatching(query as CFDictionary, &result)
         switch status {
@@ -134,6 +154,27 @@ enum VaultCache {
                     completion(.cancelled)
                 }
             }
+        }
+    }
+}
+
+// MARK: - User verification
+
+enum UserVerification {
+    enum Outcome { case verified, cancelled, unavailable }
+
+    /// Face ID / Touch ID with passcode fallback. Calls back on the main queue.
+    /// `.unavailable` means no device passcode is set, so nothing can be verified.
+    static func verify(reason: String, completion: @escaping (Outcome) -> Void) {
+        let context = LAContext()
+        var error: NSError?
+        guard context.canEvaluatePolicy(.deviceOwnerAuthentication, error: &error) else {
+            DispatchQueue.main.async { completion(.unavailable) }
+            return
+        }
+        context.evaluatePolicy(.deviceOwnerAuthentication, localizedReason: reason) { ok, err in
+            let passcodeGone = (err as? LAError)?.code == .passcodeNotSet
+            DispatchQueue.main.async { completion(ok ? .verified : (passcodeGone ? .unavailable : .cancelled)) }
         }
     }
 }
