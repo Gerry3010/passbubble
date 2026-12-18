@@ -30,6 +30,6 @@
 		<string>com.apple.authentication-services-credential-provider-ui</string>
 	</dict>
 	<key>NSFaceIDUsageDescription</key>
-	<string>Passbubble uses Face ID to confirm before it signs in or saves a passkey.</string>
+	<string>Passbubble uses Face ID to unlock your logins and passkeys for AutoFill.</string>
 </dict>
 </plist>

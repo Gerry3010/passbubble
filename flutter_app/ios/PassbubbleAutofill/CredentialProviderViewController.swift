@@ -75,7 +75,7 @@ class CredentialProviderViewController: ASCredentialProviderViewController, Prov
     override func prepareCredentialList(for serviceIdentifiers: [ASCredentialServiceIdentifier]) {
         self.serviceIdentifiers = serviceIdentifiers
         mode = .password
-        showList()
+        whenUnlocked { [weak self] in self?.showList() }
     }
 
     /// iOS 17+: the list for a page that asked for a passkey (and maybe a
@@ -93,7 +93,7 @@ class CredentialProviderViewController: ASCredentialProviderViewController, Prov
                 identifier: requestParameters.relyingPartyIdentifier, type: .domain)]
         }
         mode = .password
-        showList()
+        whenUnlocked(reason: "Unlock Passbubble to use your passkey") { [weak self] in self?.showList() }
     }
 
     /// iOS 17+: create a passkey. Shows a confirmation screen; on "Save" the
@@ -111,6 +111,15 @@ class CredentialProviderViewController: ASCredentialProviderViewController, Prov
             cancel(with: .failed)
             return
         }
+        // Saving needs no cache, but checking excludeCredentials does. One
+        // unlock also serves as the user verification for the new passkey.
+        whenUnlocked(reason: "Unlock Passbubble to save a passkey", allowEmpty: true) { [weak self] in
+            self?.showRegistration(request: request, identity: identity)
+        }
+    }
+
+    @available(iOS 17.0, *)
+    private func showRegistration(request: ASPasskeyCredentialRequest, identity: ASPasskeyCredentialIdentity) {
         var alreadySaved = false
         if #available(iOS 18.0, *), let excluded = request.excludedCredentials, !excluded.isEmpty {
             let ids = Set(excluded.map(\.credentialID))
@@ -144,7 +153,7 @@ class CredentialProviderViewController: ASCredentialProviderViewController, Prov
     override func prepareOneTimeCodeCredentialList(for serviceIdentifiers: [ASCredentialServiceIdentifier]) {
         self.serviceIdentifiers = serviceIdentifiers
         mode = .oneTimeCode
-        showList()
+        whenUnlocked(reason: "Unlock Passbubble to fill your code") { [weak self] in self?.showList() }
     }
 
     /// iOS 18+: the user picked "AutoFill → Passwords" from a text field's
@@ -153,16 +162,20 @@ class CredentialProviderViewController: ASCredentialProviderViewController, Prov
     override func prepareInterfaceForUserChoosingTextToInsert() {
         serviceIdentifiers = []
         mode = .textInsert
-        showList()
+        whenUnlocked { [weak self] in self?.showList() }
     }
 
     override func prepareInterfaceForExtensionConfiguration() {
         mode = .password
-        showList()
+        whenUnlocked { [weak self] in self?.showList() }
     }
 
     /// Legacy (pre-iOS 17) password-only direct provide.
     override func provideCredentialWithoutUserInteraction(for credentialIdentity: ASPasswordCredentialIdentity) {
+        if case .authRequired = VaultCache.read(account: kCredentials) {
+            cancel(with: .userInteractionRequired)
+            return
+        }
         if let entry = Credential.loadAll().first(where: { $0.id == credentialIdentity.recordIdentifier }) {
             extensionContext.completeRequest(
                 withSelectedCredential: ASPasswordCredential(user: entry.username, password: entry.password))
@@ -181,21 +194,32 @@ class CredentialProviderViewController: ASCredentialProviderViewController, Prov
             cancel(with: .userInteractionRequired)
             return
         }
-        let recordId = credentialRequest.credentialIdentity.recordIdentifier
-        guard let entry = Credential.loadAll().first(where: { $0.id == recordId }) else {
+        // Behind Face ID / passcode: the system then opens our UI
+        // (prepareInterfaceToProvideCredential), which unlocks once.
+        if case .authRequired = VaultCache.read(account: kCredentials) {
+            cancel(with: .userInteractionRequired)
+            return
+        }
+        guard fulfil(credentialRequest) else {
             cancel(with: .credentialIdentityNotFound)
             return
         }
+    }
+
+    /// Completes a password or one-time-code request from the cache. False if
+    /// the entry (or its code) is not there.
+    @available(iOS 17.0, *)
+    private func fulfil(_ credentialRequest: ASCredentialRequest) -> Bool {
+        let recordId = credentialRequest.credentialIdentity.recordIdentifier
+        guard let entry = Credential.loadAll().first(where: { $0.id == recordId }) else { return false }
         if #available(iOS 18.0, *), credentialRequest.type == .oneTimeCode {
-            guard let code = entry.otp?.code() else {
-                cancel(with: .credentialIdentityNotFound)
-                return
-            }
+            guard let code = entry.otp?.code() else { return false }
             extensionContext.completeOneTimeCodeRequest(using: ASOneTimeCodeCredential(code: code))
         } else {
             extensionContext.completeRequest(
                 withSelectedCredential: ASPasswordCredential(user: entry.username, password: entry.password))
         }
+        return true
     }
 
     /// iOS 17+: invoked when the system wants our UI to provide a specific
@@ -215,16 +239,14 @@ class CredentialProviderViewController: ASCredentialProviderViewController, Prov
             serviceIdentifiers = [ASCredentialServiceIdentifier(
                 identifier: identity.relyingPartyIdentifier, type: .domain)]
             mode = .password
-            showList()
-            if let rec = PasskeyStore.find(credentialId: identity.credentialID),
-               rec.rpId == identity.relyingPartyIdentifier.lowercased() {
-                usePasskey(rec)
+            whenUnlocked(reason: "Unlock Passbubble to use your passkey") { [weak self] in
+                guard let self = self else { return }
+                self.showList()
+                if let rec = PasskeyStore.find(credentialId: identity.credentialID),
+                   rec.rpId == identity.relyingPartyIdentifier.lowercased() {
+                    self.usePasskey(rec)
+                }
             }
-            return
-        }
-        let recordId = credentialRequest.credentialIdentity.recordIdentifier
-        if Credential.loadAll().contains(where: { $0.id == recordId }) {
-            provideCredentialWithoutUserInteraction(for: credentialRequest)
             return
         }
         if #available(iOS 18.0, *), credentialRequest.type == .oneTimeCode {
@@ -233,7 +255,53 @@ class CredentialProviderViewController: ASCredentialProviderViewController, Prov
             mode = .password
         }
         serviceIdentifiers = [credentialRequest.credentialIdentity.serviceIdentifier]
-        showList()
+        let reason = mode == .oneTimeCode ? "Unlock Passbubble to fill your code" : "Unlock Passbubble to fill your login"
+        whenUnlocked(reason: reason) { [weak self] in
+            guard let self = self else { return }
+            // Fill straight away; fall back to the list rather than cancel.
+            if !self.fulfil(credentialRequest) { self.showList() }
+        }
+    }
+
+    // MARK: Unlock
+
+    /// Runs `then` once the cache is readable. If it is behind Face ID /
+    /// passcode, shows the lock screen and asks once right away; cancelling
+    /// keeps the lock screen with an "Unlock" button. With nothing cached it
+    /// says to sign in in the app, unless `allowEmpty` (passkey registration
+    /// works without a cache).
+    private func whenUnlocked(reason: String = "Unlock Passbubble to fill your login",
+                              allowEmpty: Bool = false,
+                              then: @escaping () -> Void) {
+        switch VaultCache.state() {
+        case .ready:
+            then()
+        case .empty:
+            if allowEmpty {
+                then()
+            } else {
+                embed(LockViewController(kind: .signedOut, onUnlock: {},
+                                         onClose: { [weak self] in self?.cancelRequest() }))
+            }
+        case .locked:
+            let lock = LockViewController(kind: .locked, onUnlock: {}, onClose: { [weak self] in
+                self?.cancelRequest()
+            })
+            let attempt: () -> Void = { [weak self, weak lock] in
+                lock?.setBusy(true)
+                VaultCache.unlock(reason: reason) { result in
+                    lock?.setBusy(false)
+                    switch result {
+                    case .unlocked: then()
+                    case .cancelled: break   // stay; "Unlock" tries again
+                    case .unavailable: self?.failWithoutPasscode()
+                    }
+                }
+            }
+            lock.onUnlock = attempt
+            embed(lock)
+            attempt()
+        }
     }
 
     // MARK: UI
@@ -313,7 +381,11 @@ class CredentialProviderViewController: ASCredentialProviderViewController, Prov
             return
         }
         let who = passkey.userName.isEmpty ? ctx.rpId : passkey.userName
-        UserVerification.verify(reason: "Sign in to \(ctx.rpId) as \(who)") { [weak self] outcome in
+        // The unlock prompt of this run is the user verification.
+        let verify: (@escaping (UserVerification.Outcome) -> Void) -> Void = VaultCache.isUnlocked
+            ? { done in done(.verified) }
+            : { done in UserVerification.verify(reason: "Sign in to \(ctx.rpId) as \(who)", completion: done) }
+        verify { [weak self] outcome in
             guard let self = self else { return }
             switch outcome {
             case .verified: break
@@ -339,7 +411,11 @@ class CredentialProviderViewController: ASCredentialProviderViewController, Prov
     @available(iOS 17.0, *)
     private func registerPasskey(request: ASPasskeyCredentialRequest, identity: ASPasskeyCredentialIdentity) {
         let rpId = identity.relyingPartyIdentifier
-        UserVerification.verify(reason: "Save a passkey for \(rpId) in Passbubble") { [weak self] outcome in
+        // The unlock prompt of this run is the user verification.
+        let verify: (@escaping (UserVerification.Outcome) -> Void) -> Void = VaultCache.isUnlocked
+            ? { done in done(.verified) }
+            : { done in UserVerification.verify(reason: "Save a passkey for \(rpId) in Passbubble", completion: done) }
+        verify { [weak self] outcome in
             guard let self = self else { return }
             switch outcome {
             case .verified: break
@@ -602,6 +678,91 @@ final class EntryListViewController: UITableViewController, UISearchResultsUpdat
         navigationController?.pushViewController(
             EntryDetailViewController(entry: entry, actions: actions), animated: true)
     }
+}
+
+// MARK: - Lock screen
+
+/// Shown while the AutoFill cache is behind Face ID / passcode, or when there
+/// is nothing cached at all.
+final class LockViewController: UIViewController {
+    enum Kind { case locked, signedOut }
+
+    private let kind: Kind
+    var onUnlock: () -> Void
+    private let onClose: () -> Void
+    private let button = UIButton(type: .system)
+    private let spinner = UIActivityIndicatorView(style: .medium)
+
+    init(kind: Kind, onUnlock: @escaping () -> Void, onClose: @escaping () -> Void) {
+        self.kind = kind
+        self.onUnlock = onUnlock
+        self.onClose = onClose
+        super.init(nibName: nil, bundle: nil)
+    }
+
+    required init?(coder: NSCoder) { fatalError("not used") }
+
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        view.backgroundColor = .systemGroupedBackground
+        title = "Passbubble"
+        navigationItem.rightBarButtonItem = UIBarButtonItem(
+            barButtonSystemItem: .close, target: self, action: #selector(closeTapped))
+
+        let icon = UIImageView(image: UIImage(systemName: kind == .locked ? "lock.fill" : "person.crop.circle.badge.exclamationmark"))
+        icon.tintColor = .systemTeal
+        icon.contentMode = .scaleAspectFit
+        icon.heightAnchor.constraint(equalToConstant: 64).isActive = true
+
+        let titleLabel = UILabel()
+        titleLabel.font = .preferredFont(forTextStyle: .title2).withTraits(.traitBold)
+        titleLabel.textAlignment = .center
+        titleLabel.numberOfLines = 0
+        titleLabel.text = kind == .locked ? "Passbubble is locked" : "Not signed in"
+
+        let body = UILabel()
+        body.font = .preferredFont(forTextStyle: .body)
+        body.textColor = .secondaryLabel
+        body.textAlignment = .center
+        body.numberOfLines = 0
+        body.text = kind == .locked
+            ? "Unlock with Face ID, Touch ID or your device passcode to see your logins."
+            : "Open Passbubble and sign in first."
+
+        let stack = UIStackView(arrangedSubviews: [icon, titleLabel, body])
+        stack.axis = .vertical
+        stack.spacing = 18
+        if kind == .locked {
+            button.setTitle("Unlock", for: .normal)
+            button.titleLabel?.font = .preferredFont(forTextStyle: .headline)
+            button.setTitleColor(.white, for: .normal)
+            button.backgroundColor = .systemTeal
+            button.layer.cornerRadius = 14
+            button.heightAnchor.constraint(equalToConstant: 52).isActive = true
+            button.addTarget(self, action: #selector(unlockTapped), for: .touchUpInside)
+            stack.setCustomSpacing(32, after: body)
+            stack.addArrangedSubview(button)
+            spinner.hidesWhenStopped = true
+            stack.addArrangedSubview(spinner)
+        }
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(stack)
+        NSLayoutConstraint.activate([
+            stack.centerYAnchor.constraint(equalTo: view.safeAreaLayoutGuide.centerYAnchor, constant: -20),
+            stack.leadingAnchor.constraint(equalTo: view.layoutMarginsGuide.leadingAnchor, constant: 8),
+            stack.trailingAnchor.constraint(equalTo: view.layoutMarginsGuide.trailingAnchor, constant: -8),
+        ])
+    }
+
+    func setBusy(_ busy: Bool) {
+        loadViewIfNeeded()
+        button.isEnabled = !busy
+        button.alpha = busy ? 0.5 : 1
+        busy ? spinner.startAnimating() : spinner.stopAnimating()
+    }
+
+    @objc private func unlockTapped() { onUnlock() }
+    @objc private func closeTapped() { onClose() }
 }
 
 // MARK: - Passkey registration
@@ -1053,17 +1214,9 @@ struct Credential: Decodable {
     }
 
     /// Reads + decodes the cached credentials from the shared App Group keychain.
+    /// Empty while the cache is locked; see VaultCache.
     static func loadAll() -> [Credential] {
-        let query: [CFString: Any] = [
-            kSecClass: kSecClassGenericPassword,
-            kSecAttrService: kAppGroup,
-            kSecAttrAccount: kCredentials,
-            kSecReturnData: true,
-            kSecAttrAccessGroup: kAppGroup,
-        ]
-        var result: CFTypeRef?
-        guard SecItemCopyMatching(query as CFDictionary, &result) == errSecSuccess,
-              let data = result as? Data,
+        guard let data = VaultCache.data(account: kCredentials),
               let creds = try? JSONDecoder().decode([Credential].self, from: data) else { return [] }
         return creds
     }

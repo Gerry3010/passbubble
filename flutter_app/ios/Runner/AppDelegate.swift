@@ -15,6 +15,7 @@
 
 import AuthenticationServices
 import Flutter
+import LocalAuthentication
 import UIKit
 import Security
 
@@ -33,6 +34,15 @@ import Security
 
   /// Credential Exchange (import from Apple Passwords and other apps).
   private var autofillChannel: FlutterMethodChannel?
+
+  /// The AutoFill cache items the app stores behind Face ID / Touch ID / the
+  /// device passcode (see docs/passkeys.md). The app never reads them back
+  /// from the keychain (that would prompt); it keeps the last written JSON in
+  /// memory to build the credential identities.
+  private let protectedAccounts = ["autofill_credentials", "autofill_passkeys"]
+  private let kCacheProtectedFlag = "autofill_cache_protected"
+  private var cachedCacheJSON: [String: Data] = [:]
+  private var cacheItemProtected: [String: Bool] = [:]
   private var handledImportTokens = Set<UUID>()
 
   override func application(
@@ -53,14 +63,14 @@ import Security
         // unlock. The app owns the hybrid-KEM crypto; the extension does none.
         case "iosSyncCredentials":
           if let json = (call.arguments as? [String: Any])?["credentials"] as? String {
-            self.keychainSet(account: "autofill_credentials", data: Data(json.utf8))
+            self.writeCacheItem(account: "autofill_credentials", data: Data(json.utf8))
             self.registerIdentities()
           }
           result(nil)
         // Every passkey of the vault (+ entry_id, entry_name) for the extension.
         case "syncPasskeys":
           if let json = (call.arguments as? [String: Any])?["passkeys"] as? String {
-            self.keychainSet(account: "autofill_passkeys", data: Data(json.utf8))
+            self.writeCacheItem(account: "autofill_passkeys", data: Data(json.utf8))
             self.registerIdentities()
           }
           result(nil)
@@ -74,7 +84,13 @@ import Security
           let ids = Set(((call.arguments as? [String: Any])?["ids"] as? [String]) ?? [])
           self.removePendingPasskeys(ids: ids)
           result(nil)
-        // Vault locked / logged out — wipe the shared data.
+        // Vault locked: a cache behind Face ID / passcode stays (with its
+        // identities), so the AutoFill extension can unlock it on its own.
+        // An unprotected cache (no device passcode) is wiped as before.
+        case "iosLockVault":
+          self.iosLockVault()
+          result(nil)
+        // Logged out / session expired — wipe the shared data.
         case "iosClearVault", "clearVault":
           self.iosClearVault()
           result(nil)
@@ -183,9 +199,33 @@ import Security
 
   // MARK: - Shared App Group writers
 
+  /// Stores one AutoFill cache item behind `.userPresence`, or without access
+  /// control when that fails (no device passcode), and records which it was.
+  private func writeCacheItem(account: String, data: Data) {
+    let protected = keychainSet(account: account, data: data, protected: true)
+    cachedCacheJSON[account] = data
+    cacheItemProtected[account] = protected
+    // Protected only if every item currently stored is.
+    let allProtected = protectedAccounts.allSatisfy { cacheItemProtected[$0] ?? true }
+    UserDefaults(suiteName: kAppGroup)?.set(allProtected, forKey: kCacheProtectedFlag)
+  }
+
+  private func iosLockVault() {
+    let protected = UserDefaults(suiteName: kAppGroup)?.bool(forKey: kCacheProtectedFlag) ?? false
+    guard protected else {
+      iosClearVault()
+      return
+    }
+    // Items and identities stay; drop the plaintext copy from app memory.
+    cachedCacheJSON.removeAll()
+  }
+
   private func iosClearVault() {
     keychainDelete(account: "autofill_credentials")
     keychainDelete(account: "autofill_passkeys")
+    cachedCacheJSON.removeAll()
+    cacheItemProtected.removeAll()
+    UserDefaults(suiteName: kAppGroup)?.removeObject(forKey: kCacheProtectedFlag)
     // `pending_passkeys` stays: those passkeys exist nowhere else yet.
     // Clean up keys written by older builds, if any.
     keychainDelete(account: "priv_x25519_plain")
@@ -238,16 +278,30 @@ import Security
       await previous?.value
       guard let self = self, generation == self.identityGeneration else { return }
       guard await ASCredentialIdentityStore.shared.state().isEnabled else { return }
-      try? await ASCredentialIdentityStore.shared.replaceCredentialIdentities(self.buildIdentities())
+      // nil: a protected item is not in memory, so we can't see all of it.
+      // Keep the identities as they are rather than drop some.
+      guard let identities = self.buildIdentities() else { return }
+      try? await ASCredentialIdentityStore.shared.replaceCredentialIdentities(identities)
     }
   }
 
   @available(iOS 17.0, *)
-  private func buildIdentities() -> [ASCredentialIdentity] {
-    let creds = keychainGet(account: "autofill_credentials")
-      .flatMap { try? JSONDecoder().decode([Cred].self, from: $0) } ?? []
-    let passkeys = ["autofill_passkeys", "pending_passkeys"].flatMap { account -> [[String: Any]] in
-      guard let d = keychainGet(account: account),
+  private func buildIdentities() -> [ASCredentialIdentity]? {
+    // Protected items come from memory; reading them from the keychain would
+    // ask for Face ID inside the app.
+    func cacheItem(_ account: String) -> Data?? {
+      if let data = cachedCacheJSON[account] { return .some(data) }
+      switch keychainRead(account: account) {
+      case .data(let d): return .some(d)
+      case .notFound: return .some(nil)
+      case .authRequired: return nil
+      }
+    }
+    guard let credsData = cacheItem("autofill_credentials"),
+          let syncedPasskeys = cacheItem("autofill_passkeys") else { return nil }
+    let creds = credsData.flatMap { try? JSONDecoder().decode([Cred].self, from: $0) } ?? []
+    let passkeys = [syncedPasskeys, keychainGet(account: "pending_passkeys")].flatMap { d -> [[String: Any]] in
+      guard let d = d,
             let arr = try? JSONSerialization.jsonObject(with: d) as? [[String: Any]] else { return [] }
       return arr
     }
@@ -308,7 +362,12 @@ import Security
 
   // MARK: - Shared keychain (App Group access group)
 
-  private func keychainSet(account: String, data: Data) {
+  /// Replaces the item. With `protected`, it is stored behind `.userPresence`
+  /// (this device only, needs a passcode); if that fails it is stored without
+  /// access control. Returns whether it ended up protected. Delete + add, since
+  /// updating a protected item could ask for authentication.
+  @discardableResult
+  private func keychainSet(account: String, data: Data, protected: Bool = false) -> Bool {
     let base: [CFString: Any] = [
       kSecClass: kSecClassGenericPassword,
       kSecAttrService: kAppGroup,
@@ -316,23 +375,49 @@ import Security
       kSecAttrAccessGroup: kAppGroup,
     ]
     SecItemDelete(base as CFDictionary)
+    if protected,
+       let access = SecAccessControlCreateWithFlags(
+         nil, kSecAttrAccessibleWhenPasscodeSetThisDeviceOnly, .userPresence, nil) {
+      var add = base
+      add[kSecValueData] = data
+      add[kSecAttrAccessControl] = access
+      if SecItemAdd(add as CFDictionary, nil) == errSecSuccess { return true }
+    }
     var add = base
     add[kSecValueData] = data
-    add[kSecAttrAccessible] = kSecAttrAccessibleAfterFirstUnlock
+    add[kSecAttrAccessible] = protected
+      ? kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
+      : kSecAttrAccessibleAfterFirstUnlock
     SecItemAdd(add as CFDictionary, nil)
+    return false
   }
 
-  private func keychainGet(account: String) -> Data? {
+  private enum KeychainRead { case data(Data), notFound, authRequired }
+
+  /// Reads without ever showing a prompt: a protected item reports
+  /// `.authRequired` instead.
+  private func keychainRead(account: String) -> KeychainRead {
+    let context = LAContext()
+    context.interactionNotAllowed = true
     let query: [CFString: Any] = [
       kSecClass: kSecClassGenericPassword,
       kSecAttrService: kAppGroup,
       kSecAttrAccount: account,
       kSecReturnData: true,
       kSecAttrAccessGroup: kAppGroup,
+      kSecUseAuthenticationContext: context,
     ]
     var out: CFTypeRef?
-    guard SecItemCopyMatching(query as CFDictionary, &out) == errSecSuccess else { return nil }
-    return out as? Data
+    switch SecItemCopyMatching(query as CFDictionary, &out) {
+    case errSecSuccess: return (out as? Data).map { .data($0) } ?? .notFound
+    case errSecItemNotFound: return .notFound
+    default: return .authRequired
+    }
+  }
+
+  private func keychainGet(account: String) -> Data? {
+    if case .data(let d) = keychainRead(account: account) { return d }
+    return nil
   }
 
   private func keychainDelete(account: String) {
