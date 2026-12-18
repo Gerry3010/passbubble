@@ -21,10 +21,12 @@ import 'package:local_auth_android/local_auth_android.dart';
 
 import '../../core/auth/auth_service.dart';
 import '../../core/crypto/pin_crypto.dart';
+import '../../core/securitykey/security_key.dart';
 import '../../core/theme/app_theme.dart';
 import '../../shared/widgets/pb_button.dart';
 import '../../shared/widgets/pb_text_field.dart';
 import '../../widgets/app_logo.dart';
+import 'security_key_prompt.dart';
 
 /// Unlock screen: decrypt private keys with master password, PIN, or biometrics.
 class UnlockScreen extends ConsumerStatefulWidget {
@@ -43,6 +45,8 @@ class _UnlockScreenState extends ConsumerState<UnlockScreen> {
   bool _pinEnabled = false;
   bool _pinMode = false;
   bool _bioAvailable = false;
+  bool _securityKeyReady = false;
+  bool _waitingForKey = false;
 
   final _localAuth = LocalAuthentication();
 
@@ -59,12 +63,16 @@ class _UnlockScreenState extends ConsumerState<UnlockScreen> {
       bioAvailable = await _localAuth.canCheckBiometrics &&
           await _localAuth.isDeviceSupported();
     } catch (_) {}
+    final svc = ref.read(authStateProvider.notifier).svc;
+    final keyReady =
+        svc.securityKeysSupported && (await svc.securityKeys()).isNotEmpty;
 
     if (!mounted) return;
     setState(() {
       _pinEnabled = status.enabled && !status.expired;
       _pinMode = _pinEnabled;
       _bioAvailable = bioAvailable;
+      _securityKeyReady = keyReady;
     });
 
     // Auto-trigger biometrics on open when available and master password is cached.
@@ -154,6 +162,31 @@ class _UnlockScreenState extends ConsumerState<UnlockScreen> {
       });
     } catch (e) {
       if (mounted) setState(() { _loading = false; _error = e.toString(); });
+    }
+  }
+
+  Future<void> _unlockWithSecurityKey() async {
+    setState(() {
+      _loading = true;
+      _waitingForKey = true;
+      _error = null;
+    });
+    try {
+      await withSecurityKeyPin(
+        context,
+        (pin) => ref.read(authStateProvider.notifier).unlockWithSecurityKey(pin: pin),
+      );
+    } on SecurityKeyException catch (e) {
+      if (mounted) setState(() => _error = e.message);
+    } catch (e) {
+      if (mounted) setState(() => _error = e.toString());
+    } finally {
+      if (mounted) {
+        setState(() {
+          _loading = false;
+          _waitingForKey = false;
+        });
+      }
     }
   }
 
@@ -300,6 +333,24 @@ class _UnlockScreenState extends ConsumerState<UnlockScreen> {
                           : 'Use PIN'),
                     ),
                   ),
+                ],
+                if (_securityKeyReady) ...[
+                  const SizedBox(height: 12),
+                  Center(
+                    child: TextButton.icon(
+                      key: const ValueKey('unlock-security-key'),
+                      onPressed: _loading ? null : _unlockWithSecurityKey,
+                      icon: const Icon(Icons.key, color: AppTheme.green),
+                      label: const Text('Use security key'),
+                    ),
+                  ),
+                  if (_waitingForKey)
+                    const Center(
+                      child: Text(
+                        'Confirm on your security key (Touch ID on PhoneKey)',
+                        style: TextStyle(fontSize: 12, color: AppTheme.onBgDim),
+                      ),
+                    ),
                 ],
                 if (_bioAvailable) ...[
                   const SizedBox(height: 12),

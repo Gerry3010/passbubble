@@ -20,6 +20,7 @@ import 'package:cryptography/cryptography.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
+import 'package:uuid/uuid.dart';
 
 import '../api/api_client.dart';
 import '../api/models.dart';
@@ -30,6 +31,7 @@ import '../crypto/ml_kem.dart';
 import '../crypto/pin_crypto.dart';
 import '../passkeys/passkey.dart';
 import '../passkeys/passkey_vault.dart';
+import '../securitykey/security_key.dart';
 
 const _kUserIdKey = 'user_id';
 const _kEmailKey = 'email';
@@ -79,7 +81,14 @@ const _kSessionKeys = [
   _kPinFailCountKey,
   _kPinIntervalDaysKey,
   _kPinLastMasterUnlockKey,
+  _kSecurityKeysKey,
+  _kSecurityKeySaltKey,
 ];
+
+// Security-key unlock (device-local): the enrolled keys with their wrapped
+// master key, and the hmac-secret salt they share.
+const _kSecurityKeysKey = 'security_keys';
+const _kSecurityKeySaltKey = 'security_key_salt';
 
 /// Outcome of a master-password unlock.
 enum UnlockStatus {
@@ -272,6 +281,12 @@ class AuthNotifier extends StateNotifier<AuthState> {
 
   Future<void> disablePin() => _svc.disablePin();
 
+  /// Unlocks with an enrolled FIDO2 key; see [AuthService.unlockWithSecurityKey].
+  Future<void> unlockWithSecurityKey({String? pin}) async {
+    await _svc.unlockWithSecurityKey(pin: pin);
+    state = state.copyWith(isUnlocked: true);
+  }
+
   /// Locks the vault: clears the in-memory private keys but keeps the session.
   /// The router redirects to the unlock screen; the master password re-derives
   /// the keys from the still-stored encrypted material.
@@ -310,8 +325,15 @@ class AuthService {
   // System-autofill bridge: Android, iOS and macOS (no-op elsewhere).
   final AutofillBridge _autofill;
 
-  AuthService(this._api, {AutofillBridge autofill = const AutofillBridge()})
-      : _autofill = autofill;
+  // FIDO2 keys for unlocking (libfido2 on Linux; unavailable elsewhere).
+  final SecurityKeyBackend _securityKeys;
+
+  AuthService(
+    this._api, {
+    AutofillBridge autofill = const AutofillBridge(),
+    SecurityKeyBackend? securityKeys,
+  })  : _autofill = autofill,
+        _securityKeys = securityKeys ?? createSecurityKeyBackend();
 
   ApiClient get api => _api;
 
@@ -833,29 +855,8 @@ class AuthService {
     String pin, {
     int intervalDays = PinCrypto.defaultIntervalDays,
   }) async {
-    final saltB64 = await _storage.read(key: _kKdfSaltKey);
-    final encPrivX25519B64 = await _storage.read(key: _kEncPrivX25519Key);
-    if (saltB64 == null || encPrivX25519B64 == null) return false;
-
-    final salt = base64.decode(saltB64);
-    final time = int.tryParse(await _storage.read(key: _kKdfTimeKey) ?? '3') ?? 3;
-    final memory =
-        int.tryParse(await _storage.read(key: _kKdfMemoryKey) ?? '65536') ?? 65536;
-
-    final masterKey = await VaultCrypto.deriveMasterKey(
-      masterPassword,
-      salt,
-      memory: memory,
-      iterations: time,
-    );
-    // Verify the master password before trusting the derived key.
-    try {
-      await VaultCrypto.decrypt(masterKey, base64.decode(encPrivX25519B64));
-    } catch (_) {
-      return false;
-    }
-
-    final masterKeyBytes = Uint8List.fromList(await masterKey.extractBytes());
+    final masterKeyBytes = await _verifiedMasterKey(masterPassword);
+    if (masterKeyBytes == null) return false;
     final pinSalt = VaultCrypto.randomSalt(PinCrypto.saltLen);
     final wrapped = await PinCrypto.wrapMasterKey(masterKeyBytes, pin, pinSalt);
 
@@ -953,6 +954,130 @@ class AuthService {
     await _storage.write(key: _kPinFailCountKey, value: '0');
     unawaited(_syncAutofill());
     return const PinUnlockResult(PinUnlockStatus.ok);
+  }
+
+  /// The master key for [masterPassword], or null when the password does not
+  /// decrypt this device's key material.
+  Future<Uint8List?> _verifiedMasterKey(String masterPassword) async {
+    final saltB64 = await _storage.read(key: _kKdfSaltKey);
+    final encPrivX25519B64 = await _storage.read(key: _kEncPrivX25519Key);
+    if (saltB64 == null || encPrivX25519B64 == null) return null;
+
+    final salt = base64.decode(saltB64);
+    final time = int.tryParse(await _storage.read(key: _kKdfTimeKey) ?? '3') ?? 3;
+    final memory =
+        int.tryParse(await _storage.read(key: _kKdfMemoryKey) ?? '65536') ?? 65536;
+
+    final masterKey = await VaultCrypto.deriveMasterKey(
+      masterPassword,
+      salt,
+      memory: memory,
+      iterations: time,
+    );
+    // Verify the master password before trusting the derived key.
+    try {
+      await VaultCrypto.decrypt(masterKey, base64.decode(encPrivX25519B64));
+    } catch (_) {
+      return null;
+    }
+    return Uint8List.fromList(await masterKey.extractBytes());
+  }
+
+  // ── Security-key unlock ────────────────────────────────────────────────────
+
+  /// Whether this platform can talk to FIDO2 keys (libfido2 on Linux).
+  bool get securityKeysSupported => _securityKeys.isAvailable;
+
+  /// The keys enrolled on this device, oldest first.
+  Future<List<EnrolledSecurityKey>> securityKeys() async =>
+      EnrolledSecurityKey.listFromJson(await _storage.read(key: _kSecurityKeysKey));
+
+  /// Enrolls the connected key: checks [masterPassword], makes a credential
+  /// with hmac-secret on the key and stores the master key wrapped with its
+  /// secret. The user confirms on the key twice. Returns null when the master
+  /// password is wrong; key problems throw [SecurityKeyException] (ask for
+  /// [pin] and retry on [SecurityKeyError.pinRequired]).
+  Future<EnrolledSecurityKey?> addSecurityKey(
+    String masterPassword, {
+    String name = '',
+    String? pin,
+  }) async {
+    final masterKey = await _verifiedMasterKey(masterPassword);
+    if (masterKey == null) return null;
+    final saltB64 = await _storage.read(key: _kSecurityKeySaltKey);
+    final salt = saltB64 != null ? base64.decode(saltB64) : VaultCrypto.randomSalt(32);
+
+    final enrollment = await _securityKeys.enroll(salt: salt, pin: pin);
+    final key = EnrolledSecurityKey(
+      id: const Uuid().v4(),
+      name: name.trim().isNotEmpty
+          ? name.trim()
+          : (enrollment.deviceName.isNotEmpty ? enrollment.deviceName : 'Security key'),
+      credentialId: enrollment.credentialId,
+      wrapped: await SecurityKeyCrypto.wrap(
+          masterKey, enrollment.secret, enrollment.credentialId),
+      createdAt: DateTime.now().toUtc(),
+    );
+    if (saltB64 == null) {
+      await _storage.write(key: _kSecurityKeySaltKey, value: base64.encode(salt));
+    }
+    await _storage.write(
+      key: _kSecurityKeysKey,
+      value: EnrolledSecurityKey.listToJson([...await securityKeys(), key]),
+    );
+    return key;
+  }
+
+  /// Forgets one enrolled key. The credential stays on the key itself.
+  Future<void> removeSecurityKey(String id) async {
+    final rest = [for (final k in await securityKeys()) if (k.id != id) k];
+    if (rest.isEmpty) {
+      await _storage.delete(key: _kSecurityKeysKey);
+      await _storage.delete(key: _kSecurityKeySaltKey);
+    } else {
+      await _storage.write(key: _kSecurityKeysKey, value: EnrolledSecurityKey.listToJson(rest));
+    }
+  }
+
+  /// Unlocks the vault with a connected, enrolled key. The user confirms on
+  /// the key once. Throws [SecurityKeyException]; on
+  /// [SecurityKeyError.pinRequired] ask for the key's [pin] and call again.
+  Future<void> unlockWithSecurityKey({String? pin}) async {
+    final keys = await securityKeys();
+    final saltB64 = await _storage.read(key: _kSecurityKeySaltKey);
+    if (keys.isEmpty || saltB64 == null) {
+      throw const SecurityKeyException(SecurityKeyError.notEnrolled);
+    }
+    final assertion = await _securityKeys.secret(
+      credentialIds: [for (final k in keys) k.credentialId],
+      salt: base64.decode(saltB64),
+      pin: pin,
+    );
+    final key = keys.where((k) => listEquals(k.credentialId, assertion.credentialId)).firstOrNull;
+    if (key == null) throw const SecurityKeyException(SecurityKeyError.notThisKey);
+
+    final encPrivX25519B64 = await _storage.read(key: _kEncPrivX25519Key);
+    final encPrivMlkemB64 = await _storage.read(key: _kEncPrivMlkemKey);
+    if (encPrivX25519B64 == null) {
+      throw const SecurityKeyException(SecurityKeyError.failed, 'no vault keys on this device');
+    }
+    try {
+      final masterKey = SecretKey(
+          await SecurityKeyCrypto.unwrap(key.wrapped, assertion.secret, key.credentialId));
+      // Decrypt into locals so a half-failed attempt leaves no key in memory.
+      final privX = await VaultCrypto.decrypt(masterKey, base64.decode(encPrivX25519B64));
+      final privM = encPrivMlkemB64 != null && encPrivMlkemB64.isNotEmpty
+          ? await VaultCrypto.decrypt(masterKey, base64.decode(encPrivMlkemB64))
+          : null;
+      _privX25519 = privX;
+      _privMLKEM = privM;
+    } catch (_) {
+      // The key answered, but its secret opens nothing: enrolled for another
+      // vault or the master password changed since.
+      throw const SecurityKeyException(SecurityKeyError.failed,
+          'this key does not open the vault any more. Remove it and add it again.');
+    }
+    unawaited(_syncAutofill());
   }
 
   Future<void> _deriveAndUnlock(String password, LoginResponse resp) async {
