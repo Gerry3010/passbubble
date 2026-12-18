@@ -31,6 +31,10 @@ import Security
   private var identityGeneration = 0
   private var identityTask: Task<Void, Never>?
 
+  /// Credential Exchange (import from Apple Passwords and other apps).
+  private var autofillChannel: FlutterMethodChannel?
+  private var handledImportTokens = Set<UUID>()
+
   override func application(
     _ application: UIApplication,
     didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]?
@@ -40,6 +44,7 @@ import Security
     if let controller = window?.rootViewController as? FlutterViewController {
       let channel = FlutterMethodChannel(name: channelName,
                                          binaryMessenger: controller.binaryMessenger)
+      autofillChannel = channel
       channel.setMethodCallHandler { [weak self] call, result in
         guard let self = self else { result(nil); return }
         switch call.method {
@@ -84,7 +89,96 @@ import Security
       }
     }
 
+    // Cold start from an export: the activity may come only in the launch
+    // options. A second delivery through continueUserActivity is deduplicated.
+    if let activityInfo = launchOptions?[.userActivityDictionary] as? [AnyHashable: Any],
+       let activity = activityInfo["UIApplicationLaunchOptionsUserActivityKey"] as? NSUserActivity {
+      _ = handleCredentialExchange(activity)
+    }
+
     return super.application(application, didFinishLaunchingWithOptions: launchOptions)
+  }
+
+  override func application(
+    _ application: UIApplication,
+    continue userActivity: NSUserActivity,
+    restorationHandler: @escaping ([UIUserActivityRestoring]?) -> Void
+  ) -> Bool {
+    if handleCredentialExchange(userActivity) { return true }
+    return super.application(application, continue: userActivity, restorationHandler: restorationHandler)
+  }
+
+  // MARK: - Credential Exchange import
+
+  /// Another app (e.g. Apple Passwords) exports to Passbubble: the system opens
+  /// us with an `ASCredentialExchangeActivity` carrying a one-time token. We
+  /// fetch the data with `ASCredentialImportManager` and hand it to Dart as CXF
+  /// JSON via `credentialExchangeReceived`, which shows the import screen
+  /// (after unlock, if needed). Returns false for any other activity.
+  private func handleCredentialExchange(_ activity: NSUserActivity) -> Bool {
+    guard #available(iOS 26.0, *), activity.activityType == ASCredentialExchangeActivity else {
+      return false
+    }
+    let raw = activity.userInfo?[ASCredentialImportToken]
+    guard let token = (raw as? UUID) ?? (raw as? String).flatMap(UUID.init(uuidString:)) else {
+      NSLog("Passbubble: credential exchange activity without a token")
+      showImportFailure("The export did not include an import token.")
+      return true
+    }
+    guard handledImportTokens.insert(token).inserted else { return true }
+    Task { @MainActor [weak self] in
+      do {
+        let exported = try await ASCredentialImportManager().importCredentials(token: token)
+        let encoder = JSONEncoder()
+        // CXF timestamps are whole seconds since 1970 (Foundation's default
+        // would be seconds since 2001).
+        encoder.dateEncodingStrategy = .custom { date, encoder in
+          var c = encoder.singleValueContainer()
+          try c.encode(Int64(date.timeIntervalSince1970.rounded(.down)))
+        }
+        let json = String(decoding: try encoder.encode(exported), as: UTF8.self)
+        self?.deliverCredentialExchange(json)
+      } catch {
+        NSLog("Passbubble: credential import failed: \(error)")
+        self?.showImportFailure(error.localizedDescription)
+      }
+    }
+    return true
+  }
+
+  /// Hands the CXF JSON to Dart. On a cold start the Dart handler may not be
+  /// registered yet, so retry for up to ~30 s before giving up.
+  private func deliverCredentialExchange(_ json: String, attempt: Int = 0) {
+    let retry = { [weak self] in
+      guard attempt < 60 else {
+        self?.showImportFailure("Passbubble could not open the import. Please try the export again.")
+        return
+      }
+      DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
+        self?.deliverCredentialExchange(json, attempt: attempt + 1)
+      }
+    }
+    guard let channel = autofillChannel else { retry(); return }
+    channel.invokeMethod("credentialExchangeReceived", arguments: json) { result in
+      if let error = result as? FlutterError {
+        NSLog("Passbubble: credentialExchangeReceived failed: \(error.code) \(error.message ?? "")")
+        if error.code == "bad-args" {
+          self.showImportFailure("The exported data could not be read.")
+        } else {
+          retry()
+        }
+      } else if (result as AnyObject?) === FlutterMethodNotImplemented {
+        retry()
+      }
+    }
+  }
+
+  private func showImportFailure(_ message: String) {
+    guard let root = window?.rootViewController else { return }
+    let top = root.presentedViewController ?? root
+    let alert = UIAlertController(title: "Import failed", message: message, preferredStyle: .alert)
+    alert.addAction(UIAlertAction(title: "OK", style: .default))
+    top.present(alert, animated: true)
   }
 
   // MARK: - Shared App Group writers
