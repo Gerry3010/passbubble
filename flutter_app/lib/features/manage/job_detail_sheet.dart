@@ -15,6 +15,7 @@
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
 
 import '../../core/jobs/job_messenger.dart';
 import '../../core/jobs/job_runner.dart';
@@ -33,6 +34,52 @@ void showJobDetailSheet(BuildContext context, LocalJob initial) {
     showDragHandle: true,
     builder: (_) => _JobDetailSheet(initial: initial),
   );
+}
+
+/// The entries an import created or overwrote, collapsed by default. A tap
+/// closes the sheet and opens the entry; back returns to the job list.
+class _TouchedEntries extends StatelessWidget {
+  final List<JobEntryRef> entries;
+  const _TouchedEntries({required this.entries});
+
+  @override
+  Widget build(BuildContext context) {
+    return ExpansionTile(
+      key: const ValueKey('job-entries'),
+      tilePadding: EdgeInsets.zero,
+      childrenPadding: EdgeInsets.zero,
+      shape: const Border(),
+      collapsedShape: const Border(),
+      iconColor: AppTheme.onBg,
+      collapsedIconColor: AppTheme.onBgDim,
+      title: Text('Created and updated entries (${entries.length})',
+          style: const TextStyle(fontSize: 13, color: AppTheme.onBg)),
+      children: [
+        for (final e in entries)
+          ListTile(
+            key: ValueKey('job-entry-${e.id}'),
+            dense: true,
+            contentPadding: EdgeInsets.zero,
+            leading: Icon(
+              e.created ? Icons.add_circle_outline : Icons.edit_outlined,
+              size: 20,
+              color: e.created ? AppTheme.green : Colors.blue,
+            ),
+            title: Text(e.name.isEmpty ? 'Untitled' : e.name,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(color: AppTheme.onBg)),
+            subtitle: Text(e.created ? 'Created' : 'Updated',
+                style: const TextStyle(fontSize: 11, color: AppTheme.onBgDim)),
+            trailing: const Icon(Icons.chevron_right, color: AppTheme.onBgDim),
+            onTap: () {
+              final router = GoRouter.of(context);
+              Navigator.of(context).pop();
+              router.push('/entries/${e.id}');
+            },
+          ),
+      ],
+    );
+  }
 }
 
 class _JobDetailSheet extends ConsumerWidget {
@@ -110,6 +157,11 @@ class _JobDetailSheet extends ConsumerWidget {
             const SizedBox(height: 10),
             Text(job.errorMessage!,
                 style: const TextStyle(fontSize: 12, color: AppTheme.error)),
+          ],
+
+          if (job.entries.isNotEmpty) ...[
+            const SizedBox(height: 8),
+            _TouchedEntries(entries: job.entries),
           ],
 
           if (job.resultBytes != null) ...[

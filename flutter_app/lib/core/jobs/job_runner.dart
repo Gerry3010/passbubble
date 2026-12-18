@@ -92,6 +92,10 @@ class JobRunner extends Notifier<List<LocalJob>> {
     _update(id, (j) => j.copyWith(log: [...j.log, msg]));
   }
 
+  void _touched(String id, JobEntryRef ref) {
+    _update(id, (j) => j.copyWith(entries: [...j.entries, ref]));
+  }
+
   LocalJob? _byId(String id) {
     for (final j in state) {
       if (j.id == id) return j;
@@ -195,6 +199,7 @@ class JobRunner extends Notifier<List<LocalJob>> {
               await _updateEntry(api, auth, dupIds.single, rec, overwriteMode);
               updated++;
               _log(localId, 'updated: ${rec.name}');
+              _touched(localId, JobEntryRef(id: dupIds.single, name: rec.name, created: false));
             } catch (e) {
               failed++;
               _log(localId, 'failed (update): ${rec.name} — $e');
@@ -211,6 +216,7 @@ class JobRunner extends Notifier<List<LocalJob>> {
                 (id: entryId, name: rec.name, username: rec.username, type: rec.type));
             created++;
             _log(localId, 'created: ${rec.name}');
+            _touched(localId, JobEntryRef(id: entryId, name: rec.name, created: true));
           } catch (e) {
             failed++;
             _log(localId, 'failed (create): ${rec.name} — $e');

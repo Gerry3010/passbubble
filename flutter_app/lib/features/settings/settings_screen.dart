@@ -29,6 +29,7 @@ import 'autofill_settings_tile.dart';
 import 'biometric_settings_tile.dart';
 import 'generator_settings_tile.dart';
 import 'pin_settings_tile.dart';
+import 'security_keys_screen.dart';
 import 'sesame_probe_screen.dart';
 import 'post_quantum_tile.dart';
 import 'providers/version_provider.dart';
@@ -98,6 +99,7 @@ class SettingsScreen extends ConsumerWidget {
             onTap: () => _showAutoLockPicker(context, ref),
           ),
           const PinSettingsTile(),
+          const SecurityKeysTile(),
           const PostQuantumTile(),
           ListTile(
             leading: const Icon(Icons.shield_outlined),

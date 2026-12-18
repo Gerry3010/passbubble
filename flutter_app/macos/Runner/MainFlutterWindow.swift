@@ -24,6 +24,7 @@ class MainFlutterWindow: NSWindow {
     self.setFrame(windowFrame, display: true)
 
     RegisterGeneratedPlugins(registry: flutterViewController)
+    AutofillBridge.shared.attach(to: flutterViewController)
 
     super.awakeFromNib()
   }

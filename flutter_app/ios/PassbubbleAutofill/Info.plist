@@ -8,12 +8,20 @@
 		<dict>
 			<key>ASCredentialProviderExtensionCapabilities</key>
 			<dict>
-				<key>ProvidesPasswords</key>
-				<true/>
 				<key>ProvidesOneTimeCodes</key>
+				<true/>
+				<key>ProvidesPasskeys</key>
+				<true/>
+				<key>ProvidesPasswords</key>
 				<true/>
 				<key>ProvidesTextToInsert</key>
 				<true/>
+				<key>SupportsCredentialExchange</key>
+				<true/>
+				<key>SupportedCredentialExchangeVersions</key>
+				<array>
+					<string>1.0</string>
+				</array>
 			</dict>
 		</dict>
 		<key>NSExtensionMainStoryboard</key>
@@ -21,5 +29,7 @@
 		<key>NSExtensionPointIdentifier</key>
 		<string>com.apple.authentication-services-credential-provider-ui</string>
 	</dict>
+	<key>NSFaceIDUsageDescription</key>
+	<string>Passbubble uses Face ID to unlock your logins and passkeys for AutoFill.</string>
 </dict>
 </plist>

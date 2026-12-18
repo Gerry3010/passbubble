@@ -1,0 +1,3 @@
+// Version numbers from pubspec (FLUTTER_BUILD_NAME / FLUTTER_BUILD_NUMBER),
+// without the Pods settings the Runner's Flutter-*.xcconfig pull in.
+#include? "../Flutter/ephemeral/Flutter-Generated.xcconfig"

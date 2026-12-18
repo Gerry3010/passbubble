@@ -116,6 +116,15 @@ class ExportOptions {
 /// Terminal/running lifecycle states for a [LocalJob].
 enum JobState { running, completed, failed }
 
+/// An entry an import created or overwrote, so the job detail view can link to
+/// it. [name] is the name from the imported file.
+class JobEntryRef {
+  final String id;
+  final String name;
+  final bool created;
+  const JobEntryRef({required this.id, required this.name, required this.created});
+}
+
 /// In-session state for an import/export job owned by the [JobRunner].
 ///
 /// Lives in the app-root provider container (not a widget), so the work keeps
@@ -141,6 +150,10 @@ class LocalJob {
   final String? errorMessage;
   final DateTime createdAt;
 
+  /// What an import created or overwrote, in file order. Client-only like
+  /// [log].
+  final List<JobEntryRef> entries;
+
   // Export result, kept so the completion SnackBar / detail sheet can re-share.
   final Uint8List? resultBytes;
   final String? resultFilename;
@@ -161,6 +174,7 @@ class LocalJob {
     this.statusText = '',
     this.log = const [],
     this.warnings = const [],
+    this.entries = const [],
     this.errorMessage,
     this.resultBytes,
     this.resultFilename,
@@ -216,6 +230,7 @@ class LocalJob {
     String? statusText,
     List<String>? log,
     List<String>? warnings,
+    List<JobEntryRef>? entries,
     String? errorMessage,
     Uint8List? resultBytes,
     String? resultFilename,
@@ -236,6 +251,7 @@ class LocalJob {
       statusText: statusText ?? this.statusText,
       log: log ?? this.log,
       warnings: warnings ?? this.warnings,
+      entries: entries ?? this.entries,
       errorMessage: errorMessage ?? this.errorMessage,
       resultBytes: resultBytes ?? this.resultBytes,
       resultFilename: resultFilename ?? this.resultFilename,

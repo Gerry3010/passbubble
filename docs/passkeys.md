@@ -226,6 +226,37 @@ Method arguments on the channel:
 The app ignores `NotImplemented` and errors from every app → native call, so a
 platform without the native side simply does nothing.
 
+### macOS
+
+The macOS extension shares its model, passkey and cache code with iOS
+(`CredentialModel.swift`, `Passkeys.swift`, `VaultCache.swift` in
+`ios/PassbubbleAutofill/`). Where macOS differs:
+
+- The extension needs macOS 14 for passwords and passkeys and macOS 15 for
+  one-time codes. The import from Passwords needs macOS 26. The app itself
+  still runs on macOS 12, without AutoFill.
+- The items live in the data protection keychain under the access group
+  `<team id>.net.geraldhofbauer.passbubble`, not in the App Group. The
+  `autofill_cache_protected` flag is kept in `UserDefaults.standard`.
+- The identity store accepts identities only while Passbubble is enabled as a
+  provider. So the app registers them again whenever it becomes active
+  (`NSApplication.didBecomeActiveNotification`). It reads the cache with
+  `interactionNotAllowed` for that; while the cache is locked it leaves the
+  store as it is and shows no prompt. Whoever enables Passbubble in System
+  Settings after unlocking brings the app to the front once, and Safari
+  suggests the entries from then on.
+- In the extension's list, Return fills the login, and ⌥ Return or the
+  context menu item "Fill 2FA Code" fills the TOTP code. In a password request
+  the code goes out as the user name of an `ASPasswordCredential` with an empty
+  password: Safari treats many 2FA fields that lack
+  `autocomplete="one-time-code"` as login fields, and the extension cannot
+  insert free text on macOS, so this puts the code into the focused field. In a
+  one-time-code request the code goes out as an `ASOneTimeCodeCredential`.
+- The app logs to the unified log, subsystem `net.geraldhofbauer.passbubble`,
+  category `autofill`: counts, status codes and error texts as public values,
+  never entry data. `log stream --predicate 'subsystem ==
+  "net.geraldhofbauer.passbubble"'` shows them.
+
 ## Adding a passkey by hand
 
 The app can add a passkey to a `password` entry from its parts: rp id, user
