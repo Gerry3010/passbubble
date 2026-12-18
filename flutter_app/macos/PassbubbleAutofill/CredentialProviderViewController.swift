@@ -264,6 +264,7 @@ final class CredentialProviderViewController: ASCredentialProviderViewController
             passkeyRpId: passkeyContext?.rpId,
             mode: mode)
         list.onFill = { [weak self] entry in self?.fill(entry) }
+        list.onFillCode = { [weak self] entry in self?.fillCode(entry) }
         list.onPasskey = { [weak self] rec in self?.usePasskey(rec) }
         list.onClose = { [weak self] in self?.cancelRequest() }
         show(list)
@@ -316,6 +317,21 @@ final class CredentialProviderViewController: ASCredentialProviderViewController
         }
         extensionContext.completeRequest(
             withSelectedCredential: ASPasswordCredential(user: entry.username, password: entry.password),
+            completionHandler: nil)
+    }
+
+    /// Safari asks for a login on many 2FA pages (fields not marked as
+    /// one-time-code), and macOS has no "insert text". Sending the code as
+    /// the user name puts it into the focused field.
+    private func fillCode(_ entry: Credential) {
+        guard let code = entry.otp?.code() else { NSSound.beep(); return }
+        if #available(macOS 15.0, *), mode == .oneTimeCode {
+            extensionContext.completeOneTimeCodeRequest(
+                using: ASOneTimeCodeCredential(code: code), completionHandler: nil)
+            return
+        }
+        extensionContext.completeRequest(
+            withSelectedCredential: ASPasswordCredential(user: code, password: ""),
             completionHandler: nil)
     }
 
@@ -524,6 +540,7 @@ final class EntryListViewController: NSViewController, NSTableViewDataSource, NS
     }
 
     var onFill: ((Credential) -> Void)?
+    var onFillCode: ((Credential) -> Void)?
     var onPasskey: ((PasskeyRecord) -> Void)?
     var onClose: (() -> Void)?
 
@@ -568,8 +585,9 @@ final class EntryListViewController: NSViewController, NSTableViewDataSource, NS
         table.dataSource = self
         table.delegate = self
         table.target = self
-        table.doubleAction = #selector(activateSelected)
+        table.doubleAction = #selector(activateSelected(_:))
         table.onReturn = { [weak self] in self?.activateSelected() }
+        table.onOptionReturn = { [weak self] in self?.fillCodeSelected() }
         table.menu = makeMenu()
 
         let scroll = NSScrollView()
@@ -579,7 +597,7 @@ final class EntryListViewController: NSViewController, NSTableViewDataSource, NS
 
         let hint = NSTextField(labelWithString: mode == .oneTimeCode
             ? "Double-click or press Return to fill the code."
-            : "Double-click or press Return to fill. Right-click to copy.")
+            : "Return fills the login, ⌥ Return the 2FA code. Right-click for more.")
         hint.font = .systemFont(ofSize: 11)
         hint.textColor = .secondaryLabelColor
         let close = NSButton(title: "Cancel", target: self, action: #selector(closeTapped))
@@ -679,7 +697,8 @@ final class EntryListViewController: NSViewController, NSTableViewDataSource, NS
             let detail = rec.isPending ? "Passkey · not yet in your vault" : "Passkey · \(rec.entryName.isEmpty ? rec.rpId : rec.entryName)"
             return EntryCellView(title: name, subtitle: detail, symbol: "person.badge.key.fill")
         case .entry(let e):
-            let sub = [e.username, e.host ?? ""].filter { !$0.isEmpty }.joined(separator: " · ")
+            let sub = [e.username, e.host ?? "", e.otp != nil && mode == .password ? "2FA" : ""]
+                .filter { !$0.isEmpty }.joined(separator: " · ")
             return EntryCellView(title: e.name.isEmpty ? (e.host ?? "Untitled") : e.name,
                                  subtitle: sub,
                                  symbol: e.favorite ? "star.fill" : (e.otp != nil && mode == .oneTimeCode ? "clock" : "key.fill"))
@@ -694,14 +713,27 @@ final class EntryListViewController: NSViewController, NSTableViewDataSource, NS
 
     // MARK: Actions
 
-    @objc private func activateSelected() {
-        let row = table.selectedRow >= 0 ? table.selectedRow : table.clickedRow
+    /// The right-clicked or double-clicked row for menu items and mouse
+    /// actions, otherwise the selection (keyboard).
+    private func targetRow(_ sender: Any?) -> Int {
+        let fromMouse = sender is NSMenuItem || sender is NSTableView
+        return fromMouse && table.clickedRow >= 0 ? table.clickedRow : table.selectedRow
+    }
+
+    @objc private func activateSelected(_ sender: Any? = nil) {
+        let row = targetRow(sender)
         guard row >= 0, row < rows.count else { return }
         switch rows[row] {
         case .entry(let e): onFill?(e)
         case .passkey(let p): onPasskey?(p)
         case .header: break
         }
+    }
+
+    @objc private func fillCodeSelected(_ sender: Any? = nil) {
+        let row = targetRow(sender)
+        guard row >= 0, row < rows.count, case .entry(let e) = rows[row] else { return }
+        if mode == .oneTimeCode { onFill?(e) } else { onFillCode?(e) }
     }
 
     @objc private func closeTapped() { onClose?() }
@@ -711,6 +743,9 @@ final class EntryListViewController: NSViewController, NSTableViewDataSource, NS
         switch sel {
         case #selector(NSResponder.moveDown(_:)):
             view.window?.makeFirstResponder(table)
+            return true
+        case #selector(NSResponder.insertNewlineIgnoringFieldEditor(_:)):   // ⌥ Return
+            fillCodeSelected()
             return true
         case #selector(NSResponder.insertNewline(_:)):
             activateSelected()
@@ -731,6 +766,9 @@ final class EntryListViewController: NSViewController, NSTableViewDataSource, NS
 
     private func makeMenu() -> NSMenu {
         let menu = NSMenu()
+        menu.addItem(withTitle: "Fill Login", action: #selector(activateSelected(_:)), keyEquivalent: "")
+        menu.addItem(withTitle: "Fill 2FA Code", action: #selector(fillCodeSelected(_:)), keyEquivalent: "")
+        menu.addItem(.separator())
         menu.addItem(withTitle: "Copy Username", action: #selector(copyUsername), keyEquivalent: "")
         menu.addItem(withTitle: "Copy Password", action: #selector(copyPassword), keyEquivalent: "")
         menu.addItem(withTitle: "Copy Code", action: #selector(copyCode), keyEquivalent: "")
@@ -739,7 +777,7 @@ final class EntryListViewController: NSViewController, NSTableViewDataSource, NS
     }
 
     private var clickedEntry: Credential? {
-        let row = table.clickedRow >= 0 ? table.clickedRow : table.selectedRow
+        let row = targetRow(NSMenuItem())
         guard row >= 0, row < rows.count, case .entry(let e) = rows[row] else { return nil }
         return e
     }
@@ -766,10 +804,11 @@ final class EntryListViewController: NSViewController, NSTableViewDataSource, NS
 /// Return fills the selected row; arrow keys move as usual.
 final class KeyTableView: NSTableView {
     var onReturn: (() -> Void)?
+    var onOptionReturn: (() -> Void)?
 
     override func keyDown(with event: NSEvent) {
         if event.keyCode == 36 || event.keyCode == 76 {   // Return, Enter
-            onReturn?()
+            if event.modifierFlags.contains(.option) { onOptionReturn?() } else { onReturn?() }
         } else {
             super.keyDown(with: event)
         }
