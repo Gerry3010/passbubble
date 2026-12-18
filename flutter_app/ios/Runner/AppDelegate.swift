@@ -45,8 +45,25 @@ import Security
         case "iosSyncCredentials":
           if let json = (call.arguments as? [String: Any])?["credentials"] as? String {
             self.keychainSet(account: "autofill_credentials", data: Data(json.utf8))
-            self.registerIdentities(fromJSON: json)
+            self.registerIdentities()
           }
+          result(nil)
+        // Every passkey of the vault (+ entry_id, entry_name) for the extension.
+        case "syncPasskeys":
+          if let json = (call.arguments as? [String: Any])?["passkeys"] as? String {
+            self.keychainSet(account: "autofill_passkeys", data: Data(json.utf8))
+            self.registerIdentities()
+          }
+          result(nil)
+        // Passkeys the extension created that are not in the vault yet.
+        case "readPendingPasskeys":
+          let data = self.keychainGet(account: "pending_passkeys")
+          result(data.flatMap { String(data: $0, encoding: .utf8) } ?? "[]")
+        // The app saved these into the vault; drop exactly those ids so a
+        // passkey created in the meantime is not lost.
+        case "clearPendingPasskeys":
+          let ids = Set(((call.arguments as? [String: Any])?["ids"] as? [String]) ?? [])
+          self.removePendingPasskeys(ids: ids)
           result(nil)
         // Vault locked / logged out — wipe the shared data.
         case "iosClearVault", "clearVault":
@@ -70,12 +87,28 @@ import Security
 
   private func iosClearVault() {
     keychainDelete(account: "autofill_credentials")
+    keychainDelete(account: "autofill_passkeys")
+    // `pending_passkeys` stays: those passkeys exist nowhere else yet.
     // Clean up keys written by older builds, if any.
     keychainDelete(account: "priv_x25519_plain")
     if let defaults = UserDefaults(suiteName: kAppGroup) {
       ["server_url", "access_token", "refresh_token"].forEach { defaults.removeObject(forKey: $0) }
     }
-    ASCredentialIdentityStore.shared.removeAllCredentialIdentities { _, _ in }
+    // Leaves only the identities of pending passkeys (if any).
+    registerIdentities()
+  }
+
+  private func removePendingPasskeys(ids: Set<String>) {
+    guard !ids.isEmpty,
+          let data = keychainGet(account: "pending_passkeys"),
+          let arr = try? JSONSerialization.jsonObject(with: data) as? [[String: Any]] else { return }
+    let kept = arr.filter { !ids.contains(($0["credential_id"] as? String) ?? "") }
+    guard kept.count != arr.count else { return }
+    if kept.isEmpty {
+      keychainDelete(account: "pending_passkeys")
+    } else if let out = try? JSONSerialization.data(withJSONObject: kept) {
+      keychainSet(account: "pending_passkeys", data: out)
+    }
   }
 
   // MARK: - AutoFill credential identities
@@ -91,33 +124,65 @@ import Security
     enum CodingKeys: String, CodingKey { case id, name, url, username, password, totp }
   }
 
-  /// Registers password + one-time-code credential identities so iOS proactively
-  /// suggests Passbubble on matching login / verification-code fields (and lists
-  /// it under "Set Up Verification Codes Using"). Required for OTP fill; password
-  /// fill also works via the manual provider list, but this improves matching.
-  private func registerIdentities(fromJSON json: String) {
-    guard let data = json.data(using: .utf8),
-          let creds = try? JSONDecoder().decode([Cred].self, from: data) else { return }
-    guard #available(iOS 18.0, *) else { return } // generic identity API + OTP
+  /// Registers password, one-time-code and passkey identities so iOS suggests
+  /// Passbubble on matching login / verification-code / passkey prompts. All
+  /// three kinds are rebuilt from the shared keychain and replaced together, so
+  /// syncing one never drops the others.
+  private func registerIdentities() {
+    guard #available(iOS 17.0, *) else { return } // generic identity API
+    let creds = keychainGet(account: "autofill_credentials")
+      .flatMap { try? JSONDecoder().decode([Cred].self, from: $0) } ?? []
+    let passkeys = ["autofill_passkeys", "pending_passkeys"].flatMap { account -> [[String: Any]] in
+      guard let d = keychainGet(account: account),
+            let arr = try? JSONSerialization.jsonObject(with: d) as? [[String: Any]] else { return [] }
+      return arr
+    }
     ASCredentialIdentityStore.shared.getState { state in
       guard state.isEnabled else { return }
       var identities: [ASCredentialIdentity] = []
       for c in creds {
         guard let host = Self.host(from: c.url) else { continue }
         let svc = ASCredentialServiceIdentifier(identifier: host, type: .domain)
-        if !c.username.isEmpty || !c.password.isEmpty {
+        // A passkey-only entry has no password and must not be offered as one.
+        if !c.password.isEmpty {
           identities.append(ASPasswordCredentialIdentity(
             serviceIdentifier: svc, user: c.username, recordIdentifier: c.id))
         }
-        if !c.totp.isEmpty {
+        if #available(iOS 18.0, *), !c.totp.isEmpty {
           identities.append(ASOneTimeCodeCredentialIdentity(
             serviceIdentifier: svc,
             label: c.name.isEmpty ? (c.username.isEmpty ? host : c.username) : c.name,
             recordIdentifier: c.id))
         }
       }
+      var seen = Set<String>()
+      for p in passkeys {
+        guard let rp = (p["rp_id"] as? String)?.lowercased(), !rp.isEmpty,
+              let idStr = p["credential_id"] as? String, seen.insert(Self.b64url(idStr)).inserted,
+              let credId = Self.b64urlDecode(idStr),
+              let handle = Self.b64urlDecode((p["user_handle"] as? String) ?? "") else { continue }
+        let entryId = (p["entry_id"] as? String).flatMap { $0.isEmpty ? nil : $0 }
+        identities.append(ASPasskeyCredentialIdentity(
+          relyingPartyIdentifier: rp,
+          userName: (p["user_name"] as? String) ?? "",
+          credentialID: credId,
+          userHandle: handle,
+          recordIdentifier: entryId))
+      }
       Task { try? await ASCredentialIdentityStore.shared.replaceCredentialIdentities(identities) }
     }
+  }
+
+  private static func b64url(_ s: String) -> String {
+    s.replacingOccurrences(of: "+", with: "-").replacingOccurrences(of: "/", with: "_")
+      .replacingOccurrences(of: "=", with: "")
+  }
+
+  private static func b64urlDecode(_ s: String) -> Data? {
+    guard !s.isEmpty else { return nil }
+    var b = b64url(s).replacingOccurrences(of: "-", with: "+").replacingOccurrences(of: "_", with: "/")
+    while b.count % 4 != 0 { b.append("=") }
+    return Data(base64Encoded: b)
   }
 
   /// Domain from a possibly scheme-less / http / local URL, stripped of "www.".
@@ -144,6 +209,19 @@ import Security
     add[kSecValueData] = data
     add[kSecAttrAccessible] = kSecAttrAccessibleAfterFirstUnlock
     SecItemAdd(add as CFDictionary, nil)
+  }
+
+  private func keychainGet(account: String) -> Data? {
+    let query: [CFString: Any] = [
+      kSecClass: kSecClassGenericPassword,
+      kSecAttrService: kAppGroup,
+      kSecAttrAccount: account,
+      kSecReturnData: true,
+      kSecAttrAccessGroup: kAppGroup,
+    ]
+    var out: CFTypeRef?
+    guard SecItemCopyMatching(query as CFDictionary, &out) == errSecSuccess else { return nil }
+    return out as? Data
   }
 
   private func keychainDelete(account: String) {
