@@ -66,6 +66,12 @@ struct PasskeyAssertionContext {
 class CredentialProviderViewController: ASCredentialProviderViewController, ProviderActions {
 
     private(set) var mode: ProviderMode = .password
+
+    /// The request ended (completed or cancelled) and the sheet went away.
+    override func viewDidDisappear(_ animated: Bool) {
+        super.viewDidDisappear(animated)
+        VaultCache.reset()
+    }
     private var serviceIdentifiers: [ASCredentialServiceIdentifier] = []
     private var navController: UINavigationController?
     private var passkeyContext: PasskeyAssertionContext?
@@ -73,6 +79,7 @@ class CredentialProviderViewController: ASCredentialProviderViewController, Prov
     // MARK: ASCredentialProviderViewController overrides
 
     override func prepareCredentialList(for serviceIdentifiers: [ASCredentialServiceIdentifier]) {
+        VaultCache.reset()   // a new request starts locked
         self.serviceIdentifiers = serviceIdentifiers
         mode = .password
         whenUnlocked { [weak self] in self?.showList() }
@@ -83,6 +90,7 @@ class CredentialProviderViewController: ASCredentialProviderViewController, Prov
     @available(iOS 17.0, *)
     override func prepareCredentialList(for serviceIdentifiers: [ASCredentialServiceIdentifier],
                                         requestParameters: ASPasskeyCredentialRequestParameters) {
+        VaultCache.reset()   // a new request starts locked
         self.serviceIdentifiers = serviceIdentifiers
         passkeyContext = PasskeyAssertionContext(
             rpId: requestParameters.relyingPartyIdentifier,
@@ -101,6 +109,7 @@ class CredentialProviderViewController: ASCredentialProviderViewController, Prov
     /// until the app imports it into the vault.
     @available(iOS 17.0, *)
     override func prepareInterface(forPasskeyRegistration registrationRequest: ASCredentialRequest) {
+        VaultCache.reset()   // a new request starts locked
         guard let request = registrationRequest as? ASPasskeyCredentialRequest,
               let identity = request.credentialIdentity as? ASPasskeyCredentialIdentity else {
             cancel(with: .failed)
@@ -151,6 +160,7 @@ class CredentialProviderViewController: ASCredentialProviderViewController, Prov
     /// entries that carry a TOTP secret; on selection we return the live code.
     @available(iOS 18.0, *)
     override func prepareOneTimeCodeCredentialList(for serviceIdentifiers: [ASCredentialServiceIdentifier]) {
+        VaultCache.reset()   // a new request starts locked
         self.serviceIdentifiers = serviceIdentifiers
         mode = .oneTimeCode
         whenUnlocked(reason: "Unlock Passbubble to fill your code") { [weak self] in self?.showList() }
@@ -160,18 +170,21 @@ class CredentialProviderViewController: ASCredentialProviderViewController, Prov
     /// context menu. Any text value of any entry may be inserted.
     @available(iOS 18.0, *)
     override func prepareInterfaceForUserChoosingTextToInsert() {
+        VaultCache.reset()   // a new request starts locked
         serviceIdentifiers = []
         mode = .textInsert
         whenUnlocked { [weak self] in self?.showList() }
     }
 
     override func prepareInterfaceForExtensionConfiguration() {
+        VaultCache.reset()   // a new request starts locked
         mode = .password
         whenUnlocked { [weak self] in self?.showList() }
     }
 
     /// Legacy (pre-iOS 17) password-only direct provide.
     override func provideCredentialWithoutUserInteraction(for credentialIdentity: ASPasswordCredentialIdentity) {
+        VaultCache.reset()   // a new request starts locked
         if case .authRequired = VaultCache.read(account: kCredentials) {
             cancel(with: .userInteractionRequired)
             return
@@ -189,6 +202,7 @@ class CredentialProviderViewController: ASCredentialProviderViewController, Prov
     /// without this, tapping an OTP suggestion does nothing.
     @available(iOS 17.0, *)
     override func provideCredentialWithoutUserInteraction(for credentialRequest: ASCredentialRequest) {
+        VaultCache.reset()   // a new request starts locked
         // Passkeys always go through Face ID / passcode first (user verification).
         if credentialRequest.type == .passkeyAssertion {
             cancel(with: .userInteractionRequired)
@@ -228,6 +242,7 @@ class CredentialProviderViewController: ASCredentialProviderViewController, Prov
     /// silently cancelling.
     @available(iOS 17.0, *)
     override func prepareInterfaceToProvideCredential(for credentialRequest: ASCredentialRequest) {
+        VaultCache.reset()   // a new request starts locked
         // QuickType passkey suggestion: verify the user, then sign.
         if credentialRequest.type == .passkeyAssertion,
            let request = credentialRequest as? ASPasskeyCredentialRequest,
@@ -463,6 +478,7 @@ class CredentialProviderViewController: ASCredentialProviderViewController, Prov
     }
 
     private func cancel(with code: ASExtensionError.Code) {
+        VaultCache.reset()
         extensionContext.cancelRequest(withError:
             NSError(domain: ASExtensionErrorDomain, code: code.rawValue))
     }

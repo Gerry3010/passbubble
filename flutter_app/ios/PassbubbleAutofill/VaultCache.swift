@@ -22,9 +22,9 @@ import Security
 /// The app stores `autofill_credentials` and `autofill_passkeys` behind
 /// `.userPresence` (Face ID, Touch ID or the device passcode) and keeps them
 /// when the vault locks (docs/passkeys.md). Reads here never prompt on their
-/// own: a protected item reports `.authRequired` until `unlock` succeeded once
-/// in this extension run; after that every read uses the same authenticated
-/// context, so there is exactly one prompt. Decrypted data only lives in this
+/// own: a protected item reports `.authRequired` until `unlock` succeeded for
+/// the current request; after that every read uses the same authenticated
+/// context, so there is exactly one prompt per request (see `reset`). Decrypted data only lives in this
 /// process's memory.
 enum VaultCache {
     static let appGroup = "group.net.geraldhofbauer.passbubble"
@@ -55,6 +55,14 @@ enum VaultCache {
     /// True once the user authenticated in this run. A passkey operation
     /// counts that as its user verification.
     static var isUnlocked: Bool { unlockedContext != nil }
+
+    /// Forgets the unlock. Called at the start of every request and when a
+    /// request ends: iOS reuses the extension process, and one request's
+    /// Face ID must not open the next one (nor count as its user verification).
+    static func reset() {
+        unlockedContext?.invalidate()
+        unlockedContext = nil
+    }
 
     static func read(account: String) -> Read {
         let context: LAContext
