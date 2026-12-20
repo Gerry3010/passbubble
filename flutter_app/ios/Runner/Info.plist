@@ -15,6 +15,20 @@
 	     France: No. The annual BIS/NSA self-classification report is still due. -->
 	<key>NSFaceIDUsageDescription</key>
 	<string>Passbubble uses Face ID to unlock your vault and authorize access to your stored passwords.</string>
+	<!-- sésame links (passbubble://open/sesame/<id>) open the matching route; see docs/sesame.md. -->
+	<key>CFBundleURLTypes</key>
+	<array>
+		<dict>
+			<key>CFBundleURLName</key>
+			<string>net.geraldhofbauer.passbubble</string>
+			<key>CFBundleURLSchemes</key>
+			<array>
+				<string>passbubble</string>
+			</array>
+		</dict>
+	</array>
+	<key>FlutterDeepLinkingEnabled</key>
+	<true/>
 	<key>NSUserActivityTypes</key>
 	<array>
 		<string>ASCredentialExchangeActivity</string>
