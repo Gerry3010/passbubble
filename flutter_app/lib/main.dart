@@ -20,14 +20,17 @@ import 'core/api/api_client.dart';
 import 'core/auth/auth_service.dart';
 import 'core/auth/auto_lock_scope.dart';
 import 'core/autofill/credential_exchange_scope.dart';
+import 'core/desktop/desktop_window.dart';
 import 'core/desktop/mouse_back_scope.dart';
 import 'core/desktop/tray_scope.dart';
 import 'core/jobs/job_messenger.dart';
 import 'core/router/router.dart';
 import 'core/theme/app_theme.dart';
+import 'features/quick_search/quick_search_scope.dart';
 
-void main() async {
+void main(List<String> args) async {
   WidgetsFlutterBinding.ensureInitialized();
+  launchArguments = args;
   await bootstrap();
 }
 
@@ -73,6 +76,7 @@ class PassbubbleApp extends ConsumerWidget {
               routerConfig: router,
               scaffoldMessengerKey: scaffoldMessengerKey,
               debugShowCheckedModeBanner: false,
+              builder: (_, child) => QuickSearchScope(child: child!),
             ),
           ),
         ),

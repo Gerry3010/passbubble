@@ -28,6 +28,7 @@ import 'package:passbubble/core/desktop/tray_scope.dart';
 import 'package:passbubble/core/desktop/tray_settings.dart';
 import 'package:passbubble/core/router/router.dart';
 import 'package:passbubble/features/entries/entries_list_screen.dart';
+import 'package:passbubble/features/quick_search/quick_search_controller.dart';
 import 'package:passbubble/features/settings/tray_settings_tile.dart';
 
 class _UnlockedAuth extends AuthNotifier {
@@ -82,6 +83,21 @@ class _FakeWindow implements DesktopWindow {
 
   @override
   Future<void> quit() async => calls.add('quit');
+
+  @override
+  Future<bool> showCompact({String? activationToken}) async {
+    calls.add('showCompact ${activationToken ?? '-'}');
+    return false;
+  }
+
+  @override
+  Future<void> leaveCompact(CompactExit exit) async => calls.add('leaveCompact ${exit.name}');
+
+  @override
+  void setQuickSearchHandlers({
+    void Function()? onQuickSearch,
+    void Function()? onCompactClosed,
+  }) {}
 }
 
 EntryResponse _entry(String id, String name, {bool favorite = false}) =>
@@ -120,7 +136,7 @@ Future<_Harness> _pump(WidgetTester tester, {String start = '/entries'}) async {
   final window = _FakeWindow();
   TraySelectHandler? select;
   final router = GoRouter(initialLocation: start, routes: [
-    for (final path in ['/entries', '/entries/new', '/entries/:id', '/generate'])
+    for (final path in ['/entries', '/entries/new', '/entries/:id', '/generate', '/quick'])
       GoRoute(
           path: path,
           builder: (_, s) => Scaffold(body: Text('page ${s.uri.path}'))),
@@ -181,6 +197,14 @@ void main() {
 
     await h.click(tester, 'Password generator…');
     expect(h.location, '/generate');
+
+    await h.click(tester, 'Quick search…', token: 'qs');
+    expect(h.location, '/quick');
+    expect(h.window.calls.last, 'showCompact qs');
+    await h.container.read(quickSearchProvider.notifier).dismiss();
+    await tester.pumpAndSettle();
+    expect(h.location, '/generate', reason: 'the page from before comes back');
+    expect(h.window.calls.last, 'leaveCompact hide');
 
     await h.click(tester, 'Search vault…');
     expect(h.location, '/entries');

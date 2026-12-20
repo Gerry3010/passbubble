@@ -34,6 +34,8 @@ import '../../features/manage/manage_screen.dart';
 import '../../features/settings/settings_screen.dart';
 import '../../features/wallet/wallet_screen.dart';
 import '../../features/settings/update_screen.dart';
+import '../../features/quick_search/quick_search_controller.dart';
+import '../../features/quick_search/quick_search_screen.dart';
 
 /// The route the app was launched with, captured once at process start.
 ///
@@ -76,6 +78,8 @@ const _appRoots = {
   '/generate',
   '/manage',
   '/settings',
+  // The desktop quick search, so unlocking in its compact window returns there.
+  quickSearchPath,
 };
 
 /// Returns [raw] when it is an in-app location below [_appRoots], else null,
@@ -258,6 +262,7 @@ final routerProvider = Provider<GoRouter>((ref) {
         pageBuilder: (_, state) => _tabPage(state, 1, const WalletScreen()),
       ),
       GoRoute(path: '/trash', builder: (_, _) => const TrashScreen()),
+      GoRoute(path: quickSearchPath, builder: (_, _) => const QuickSearchScreen()),
       GoRoute(path: '/health', builder: (_, _) => const HealthScreen()),
       GoRoute(
         path: '/generate',

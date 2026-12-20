@@ -191,6 +191,32 @@ describe('EntryList', () => {
     });
   });
 
+  it('search words match in any order, each in any field', async () => {
+    const entries = [
+      makeEntry('1', 'Neu IONOS', 'https://ionos.de'),
+      makeEntry('2', 'IONOS alt', 'https://ionos.de'),
+      makeEntry('3', 'Hetzner'),
+    ];
+    mockUseStore.mockReturnValue(defaultStore({ entries, usernames: { '2': 'gerry' } }));
+    render(<EntryList />);
+    const box = screen.getByPlaceholderText(/grep entries/i);
+
+    fireEvent.change(box, { target: { value: 'ionos neu' } });
+    await waitFor(() => {
+      expect(screen.getByText('Neu IONOS')).toBeDefined();
+      expect(screen.queryByText('IONOS alt')).toBeNull();
+    });
+
+    fireEvent.change(box, { target: { value: 'gerry  ionos' } });
+    await waitFor(() => {
+      expect(screen.getByText('IONOS alt')).toBeDefined();
+      expect(screen.queryByText('Neu IONOS')).toBeNull();
+    });
+
+    fireEvent.change(box, { target: { value: 'ionos hetzner' } });
+    await waitFor(() => expect(screen.getByText(/no entries/i)).toBeDefined());
+  });
+
   it('toggles the match-patterns list and removes a pattern', async () => {
     const removeMock = vi.fn().mockResolvedValue(undefined);
     const entries = [{ ...makeEntry('42', 'Apple'), match_patterns: ['apple.com', 'id.apple.com'] }];

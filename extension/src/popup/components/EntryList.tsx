@@ -25,7 +25,7 @@ import {
   sameTag,
 } from '@passbubble/shared-ts';
 import type { EntryResponse, FolderResponse } from '@passbubble/shared-ts';
-import { patternMatchesHost } from '../../shared/utils.js';
+import { patternMatchesHost, searchWords } from '../../shared/utils.js';
 import { term, input, buttonPrimary, buttonGhost, link, muted, tagChip, tagChipActive } from '../../shared/theme.js';
 
 const NO_TAGS: string[] = [];
@@ -101,19 +101,23 @@ export function EntryList({
 
   const matches = useMemo(() => {
     if (!q && activeTags.length === 0) return [];
+    // Every word has to occur somewhere in the entry, in any order.
+    const words = searchWords(q);
     return entries.filter(
       (e) =>
         hasAllTags(entryTags[e.id] ?? NO_TAGS, activeTags) &&
-        (!q ||
-          e.name.toLowerCase().includes(q) ||
-          (e.url ?? '').toLowerCase().includes(q) ||
-          (usernames[e.id] ?? '').toLowerCase().includes(q) ||
-          // Typed text also finds tag text, like in the app (not the host prefill).
-          (!!typed && (entryTags[e.id] ?? NO_TAGS).some((t) => t.toLowerCase().includes(typed))) ||
-          // Match patterns: substring (partial typing) OR wildcard host-match, so a
-          // query like "gist.github.com" also finds an entry whose pattern is
-          // "*.github.com". (Add/remove stay exact — only search expands wildcards.)
-          (e.match_patterns ?? []).some((p) => p.toLowerCase().includes(q) || patternMatchesHost(q, p))),
+        words.every(
+          (w) =>
+            e.name.toLowerCase().includes(w) ||
+            (e.url ?? '').toLowerCase().includes(w) ||
+            (usernames[e.id] ?? '').toLowerCase().includes(w) ||
+            // Typed text also finds tag text, like in the app (not the host prefill).
+            (!!typed && (entryTags[e.id] ?? NO_TAGS).some((t) => t.toLowerCase().includes(w))) ||
+            // Match patterns: substring (partial typing) OR wildcard host-match, so a
+            // query like "gist.github.com" also finds an entry whose pattern is
+            // "*.github.com". (Add/remove stay exact — only search expands wildcards.)
+            (e.match_patterns ?? []).some((p) => p.toLowerCase().includes(w) || patternMatchesHost(w, p)),
+        ),
     );
   }, [entries, usernames, entryTags, q, typed, activeTags]);
 

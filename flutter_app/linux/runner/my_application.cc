@@ -13,6 +13,13 @@
 // Window controls for the tray (lib/core/desktop/desktop_window.dart).
 static constexpr char kWindowChannel[] = "net.geraldhofbauer.passbubble/window";
 
+// Size of the quick search window (lib/features/quick_search/), and the full
+// size a window started straight into the quick search gets afterwards.
+static constexpr gint kCompactWidth = 560;
+static constexpr gint kCompactHeight = 460;
+static constexpr gint kFullWidth = 1280;
+static constexpr gint kFullHeight = 720;
+
 struct _MyApplication {
   GtkApplication parent_instance;
   char** dart_entrypoint_arguments;
@@ -23,6 +30,14 @@ struct _MyApplication {
   // Set from Dart while the tray icon is up: closing the window then only
   // hides it, and the tray menu brings it back or quits.
   gboolean hide_on_close;
+  // The window is shrunk to the quick search. Its full size is kept here and
+  // given back when the quick search ends.
+  gboolean compact;
+  gint full_width;
+  gint full_height;
+  gboolean full_maximized;
+  // Started with --quick-search: the first window opens compact.
+  gboolean launch_quick_search;
 };
 
 G_DEFINE_TYPE(MyApplication, my_application, GTK_TYPE_APPLICATION)
@@ -32,8 +47,18 @@ static void first_frame_cb(MyApplication* self, FlView* view) {
   gtk_widget_show(gtk_widget_get_toplevel(GTK_WIDGET(view)));
 }
 
+static void leave_compact(MyApplication* self);
+
 static gboolean delete_event_cb(GtkWidget* widget, GdkEvent* event,
                                 MyApplication* self) {
+  // Closing the quick search window ends the quick search, never the app.
+  if (self->compact) {
+    gtk_widget_hide(widget);
+    leave_compact(self);
+    fl_method_channel_invoke_method(self->window_channel, "compactClosed",
+                                    nullptr, nullptr, nullptr, nullptr);
+    return TRUE;
+  }
   if (!self->hide_on_close) return FALSE;
   gtk_widget_hide(widget);
   return TRUE;
@@ -63,6 +88,30 @@ static void present_window(MyApplication* self, const gchar* token) {
   gtk_window_present(self->window);
 }
 
+// Shrinks the window to the quick search size and keeps its full size.
+static void enter_compact(MyApplication* self) {
+  if (self->compact || self->window == nullptr) return;
+  self->full_maximized = gtk_window_is_maximized(self->window);
+  if (self->full_maximized) {
+    // The size before maximizing is not known here; give it the default.
+    self->full_width = kFullWidth;
+    self->full_height = kFullHeight;
+    gtk_window_unmaximize(self->window);
+  } else {
+    gtk_window_get_size(self->window, &self->full_width, &self->full_height);
+  }
+  gtk_window_resize(self->window, kCompactWidth, kCompactHeight);
+  self->compact = TRUE;
+}
+
+// Gives the window its full size (and maximized state) back.
+static void leave_compact(MyApplication* self) {
+  if (!self->compact || self->window == nullptr) return;
+  self->compact = FALSE;
+  gtk_window_resize(self->window, self->full_width, self->full_height);
+  if (self->full_maximized) gtk_window_maximize(self->window);
+}
+
 static void window_method_call_cb(FlMethodChannel* channel,
                                   FlMethodCall* method_call,
                                   gpointer user_data) {
@@ -85,6 +134,35 @@ static void window_method_call_cb(FlMethodChannel* channel,
     self->hide_on_close =
         args != nullptr && fl_value_get_type(args) == FL_VALUE_TYPE_BOOL &&
         fl_value_get_bool(args);
+    response = FL_METHOD_RESPONSE(fl_method_success_response_new(nullptr));
+  } else if (g_strcmp0(method, "showCompact") == 0) {
+    const gchar* token = args != nullptr &&
+                                 fl_value_get_type(args) == FL_VALUE_TYPE_STRING
+                             ? fl_value_get_string(args)
+                             : nullptr;
+    const gboolean was_visible =
+        self->window != nullptr && gtk_widget_get_visible(GTK_WIDGET(self->window));
+    enter_compact(self);
+    present_window(self, token);
+    g_autoptr(FlValue) result = fl_value_new_bool(was_visible);
+    response = FL_METHOD_RESPONSE(fl_method_success_response_new(result));
+  } else if (g_strcmp0(method, "leaveCompact") == 0) {
+    const gchar* exit = args != nullptr &&
+                                fl_value_get_type(args) == FL_VALUE_TYPE_STRING
+                            ? fl_value_get_string(args)
+                            : "show";
+    if (self->window != nullptr) {
+      if (g_strcmp0(exit, "hide") == 0) {
+        gtk_widget_hide(GTK_WIDGET(self->window));
+        leave_compact(self);
+      } else if (g_strcmp0(exit, "minimize") == 0) {
+        gtk_window_iconify(self->window);
+        leave_compact(self);
+      } else {
+        leave_compact(self);
+        present_window(self, nullptr);
+      }
+    }
     response = FL_METHOD_RESPONSE(fl_method_success_response_new(nullptr));
   } else if (g_strcmp0(method, "quit") == 0) {
     response = FL_METHOD_RESPONSE(fl_method_success_response_new(nullptr));
@@ -141,7 +219,16 @@ static void my_application_activate(GApplication* application) {
     gtk_window_set_title(window, "Passbubble");
   }
 
-  gtk_window_set_default_size(window, 1280, 720);
+  if (self->launch_quick_search) {
+    // Straight into the quick search: open small, grow afterwards.
+    gtk_window_set_default_size(window, kCompactWidth, kCompactHeight);
+    self->compact = TRUE;
+    self->full_width = kFullWidth;
+    self->full_height = kFullHeight;
+    self->full_maximized = FALSE;
+  } else {
+    gtk_window_set_default_size(window, kFullWidth, kFullHeight);
+  }
 
   g_autoptr(FlDartProject) project = fl_dart_project_new();
   fl_dart_project_set_dart_entrypoint_arguments(
@@ -183,6 +270,10 @@ static gboolean my_application_local_command_line(GApplication* application,
   MyApplication* self = MY_APPLICATION(application);
   // Strip out the first argument as it is the binary name.
   self->dart_entrypoint_arguments = g_strdupv(*arguments + 1);
+  gboolean quick_search = FALSE;
+  for (gchar** arg = self->dart_entrypoint_arguments; *arg != nullptr; arg++) {
+    if (g_strcmp0(*arg, "--quick-search") == 0) quick_search = TRUE;
+  }
 
   g_autoptr(GError) error = nullptr;
   if (!g_application_register(application, nullptr, &error)) {
@@ -192,20 +283,47 @@ static gboolean my_application_local_command_line(GApplication* application,
   }
 
   // In a second process this only signals the running instance, which then
-  // shows its window; this process ends right after.
+  // shows its window or the quick search; this process ends right after.
+  if (g_application_get_is_remote(application)) {
+    if (quick_search) {
+      g_action_group_activate_action(G_ACTION_GROUP(application), "quick-search",
+                                     nullptr);
+    } else {
+      g_application_activate(application);
+    }
+    *exit_status = 0;
+    return TRUE;
+  }
+
+  // The first process: Dart sees --quick-search among its arguments too.
+  self->launch_quick_search = quick_search;
   g_application_activate(application);
   *exit_status = 0;
 
   return TRUE;
 }
 
+// The "quick-search" action: `passbubble --quick-search` while the app runs.
+static void quick_search_action_cb(GSimpleAction* action, GVariant* parameter,
+                                   gpointer user_data) {
+  MyApplication* self = MY_APPLICATION(user_data);
+  if (self->window == nullptr || self->window_channel == nullptr) {
+    g_application_activate(G_APPLICATION(self));
+    return;
+  }
+  fl_method_channel_invoke_method(self->window_channel, "quickSearch", nullptr,
+                                  nullptr, nullptr, nullptr);
+}
+
 // Implements GApplication::startup.
 static void my_application_startup(GApplication* application) {
-  // MyApplication* self = MY_APPLICATION(object);
-
-  // Perform any actions required at application startup.
-
   G_APPLICATION_CLASS(my_application_parent_class)->startup(application);
+
+  g_autoptr(GSimpleAction) quick_search =
+      g_simple_action_new("quick-search", nullptr);
+  g_signal_connect(quick_search, "activate", G_CALLBACK(quick_search_action_cb),
+                   application);
+  g_action_map_add_action(G_ACTION_MAP(application), G_ACTION(quick_search));
 }
 
 // Implements GApplication::shutdown.

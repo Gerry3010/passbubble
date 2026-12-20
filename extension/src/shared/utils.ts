@@ -101,3 +101,10 @@ export function patternMatchLevel(pageHost: string, pattern: string): number {
   if (rd.includes('.') && registrableDomain(pageHost) === rd) return 0;
   return -1;
 }
+
+// Word search: the lowercased words of a query. Every word has to occur in
+// the entry (see the popup's entry list), in any order and in any field, so
+// "ionos neu" also finds "neu ionos".
+export function searchWords(query: string): string[] {
+  return query.toLowerCase().split(/\s+/).filter((w) => w.length > 0);
+}

@@ -24,6 +24,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgxpool"
 
 	mw "github.com/Gerry3010/passbubble/backend/internal/api/middleware"
 	"github.com/Gerry3010/passbubble/backend/internal/api/models"
@@ -310,6 +311,10 @@ func (h *Handler) ShareEntry(w http.ResponseWriter, r *http.Request) {
 }
 
 // SearchEntries handles GET /api/v1/entries/search?q=
+//
+// The query is split into words; an entry matches when each word occurs in
+// its name, URL or match patterns, in any order ("ionos neu" also finds
+// "neu ionos").
 func (h *Handler) SearchEntries(w http.ResponseWriter, r *http.Request) {
 	claims := mw.ClaimsFromCtx(r.Context())
 	q := strings.TrimSpace(r.URL.Query().Get("q"))
@@ -317,18 +322,57 @@ func (h *Handler) SearchEntries(w http.ResponseWriter, r *http.Request) {
 		respond(w, http.StatusOK, []models.EntryResponse{})
 		return
 	}
-	rows, err := h.pool.Query(r.Context(), `
+	entries, err := searchEntries(r.Context(), h.pool, claims.UserID, q)
+	if err != nil {
+		respondErr(w, http.StatusInternalServerError, "search failed")
+		return
+	}
+	respond(w, http.StatusOK, entries)
+}
+
+// maxSearchWords caps how many words of a query become conditions.
+const maxSearchWords = 10
+
+// likeEscaper makes a word literal inside an ILIKE pattern (backslash is
+// Postgres' default LIKE escape character).
+var likeEscaper = strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`)
+
+// searchCondition returns the WHERE clause and its arguments for the words of
+// q, numbering placeholders from firstArg. No words give an empty clause.
+func searchCondition(q string, firstArg int) (string, []any) {
+	words := strings.Fields(q)
+	if len(words) > maxSearchWords {
+		words = words[:maxSearchWords]
+	}
+	conds := make([]string, len(words))
+	args := make([]any, len(words))
+	for i, word := range words {
+		n := firstArg + i
+		conds[i] = fmt.Sprintf(
+			"(e.name ILIKE $%d OR e.url ILIKE $%d OR array_to_string(e.match_patterns, ' ') ILIKE $%d)", n, n, n)
+		args[i] = "%" + likeEscaper.Replace(word) + "%"
+	}
+	return strings.Join(conds, " AND "), args
+}
+
+// searchEntries returns up to 50 entries of userID (owned or shared, not in
+// the trash) that match every word of q, favourites first.
+func searchEntries(ctx context.Context, pool *pgxpool.Pool, userID, q string) ([]models.EntryResponse, error) {
+	cond, wordArgs := searchCondition(q, 2)
+	if cond == "" {
+		return []models.EntryResponse{}, nil
+	}
+	rows, err := pool.Query(ctx, `
 		SELECT e.id, e.folder_id, e.owner_id, e.type, e.name, e.url, e.match_patterns,
 			e.favorite, e.created_at::text, e.updated_at::text
 		FROM entries e
 		LEFT JOIN entry_permissions ep ON ep.entry_id=e.id AND ep.user_id=$1
 		WHERE (e.owner_id=$1 OR ep.user_id=$1) AND e.deleted_at IS NULL
-			AND (e.name ILIKE $2 OR e.url ILIKE $2 OR array_to_string(e.match_patterns, ' ') ILIKE $2)
+			AND `+cond+`
 		ORDER BY e.favorite DESC, e.name LIMIT 50`,
-		claims.UserID, "%"+q+"%")
+		append([]any{userID}, wordArgs...)...)
 	if err != nil {
-		respondErr(w, http.StatusInternalServerError, "search failed")
-		return
+		return nil, err
 	}
 	defer rows.Close()
 
@@ -343,7 +387,7 @@ func (h *Handler) SearchEntries(w http.ResponseWriter, r *http.Request) {
 		e.FolderID = folderID
 		entries = append(entries, e)
 	}
-	respond(w, http.StatusOK, entries)
+	return entries, rows.Err()
 }
 
 // ─── permission helper ────────────────────────────────────────────────────

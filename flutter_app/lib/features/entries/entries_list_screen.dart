@@ -25,12 +25,15 @@ import '../../core/api/models.dart';
 import '../../core/auth/auth_service.dart';
 import '../../core/crypto/vault_crypto.dart';
 import '../../core/theme/app_theme.dart';
+import '../../core/util/entry_copy.dart';
 import '../../core/util/entry_tags.dart';
+import '../../core/util/search_words.dart';
 import '../../shared/widgets/share_link_dialog.dart';
 import '../manage/shares_tab.dart' show sharesProvider;
 import '../../core/autofill/autofill_service.dart';
 import '../../core/passkeys/passkey.dart';
 import '../../shared/widgets/bottom_nav.dart';
+import '../../shared/widgets/entry_type_icon.dart';
 import '../../shared/widgets/pb_button.dart';
 import '../../shared/widgets/prompt_title.dart';
 import 'widgets/autofill_prompt.dart';
@@ -57,7 +60,11 @@ class SearchIndex {
   /// for the filter chips and the edit screen's suggestions.
   final List<String> allTags;
 
-  SearchIndex({this.text = const {}, this.tags = const {}})
+  /// What each entry can copy, for the quick search; entries that can copy
+  /// nothing are absent.
+  final Map<String, EntryCopyInfo> copy;
+
+  SearchIndex({this.text = const {}, this.tags = const {}, this.copy = const {}})
       : allTags = collectTags(tags.values);
 
   static final empty = SearchIndex();
@@ -69,7 +76,8 @@ class SearchIndex {
 /// typed fields (email, names, company, phone, server host, notes, custom-field
 /// labels/values, cardholder, IBAN last-4, tags), lowercased and joined — and each
 /// entry's tags. Passwords, CVVs, full card/IBAN numbers and TOTP secrets are
-/// deliberately NOT indexed. In-memory only; recomputed whenever the entry
+/// deliberately NOT indexed; for those it only records whether the entry has
+/// them ([SearchIndex.copy]). In-memory only; recomputed whenever the entry
 /// list is invalidated.
 final searchIndexProvider = FutureProvider<SearchIndex>((ref) async {
   ref.watch(entriesProvider);
@@ -82,6 +90,7 @@ final searchIndexProvider = FutureProvider<SearchIndex>((ref) async {
   if (privX == null || privM == null) return SearchIndex.empty;
   final index = <String, String>{};
   final tagIndex = <String, List<String>>{};
+  final copyIndex = <String, EntryCopyInfo>{};
   for (final e in await api.listEntriesFull()) {
     final encKey = e.entryKey;
     if (encKey == null) continue;
@@ -125,11 +134,13 @@ final searchIndexProvider = FutureProvider<SearchIndex>((ref) async {
         parts.addAll(tags);
       }
       if (parts.isNotEmpty) index[e.id] = parts.join(' ').toLowerCase();
+      final copy = EntryCopyInfo.of(data);
+      if (copy.fields.isNotEmpty) copyIndex[e.id] = copy;
     } catch (_) {
       // skip entries we cannot read
     }
   }
-  return SearchIndex(text: index, tags: tagIndex);
+  return SearchIndex(text: index, tags: tagIndex, copy: copyIndex);
 });
 
 /// Set to true to put the cursor in the vault search, e.g. by the tray's
@@ -941,21 +952,19 @@ class _EntriesListScreenState extends ConsumerState<EntriesListScreen>
   /// Whether the list shows vault-wide matches instead of the current folder.
   bool get _isFiltering => _tagFilter.isNotEmpty || !_query.isEmpty;
 
-  /// Entries matching the search text (name, URL or decrypted index) and
-  /// carrying every required tag — from the chip row and from `#tag` tokens.
+  /// Entries carrying every required tag (from the chip row and from `#tag`
+  /// tokens) in which each word of the search text occurs, in any order, in
+  /// the name, the URL or the decrypted index.
   List<EntryResponse> _searchEntries(List<EntryResponse> all) {
     final query = _query;
-    final q = query.text.toLowerCase();
+    final words = searchWords(query.text);
     final requiredTags = [..._tagFilter, ...query.tags];
     final searchIndex =
         ref.read(searchIndexProvider).valueOrNull ?? SearchIndex.empty;
     return all
         .where((e) =>
             hasAllTags(searchIndex.tagsFor(e.id), requiredTags) &&
-            (q.isEmpty ||
-                e.name.toLowerCase().contains(q) ||
-                e.url.toLowerCase().contains(q) ||
-                (searchIndex.text[e.id]?.contains(q) ?? false)))
+            matchesAllWords(words, [e.name, e.url, searchIndex.text[e.id]]))
         .toList();
   }
 
@@ -1312,7 +1321,7 @@ class _EntryTile extends StatelessWidget {
                   : Icons.radio_button_unchecked,
               color: selected ? AppTheme.green : AppTheme.onBgDim,
             )
-          : _typeIcon(entry.type),
+          : EntryTypeIcon(entry.type),
       title: Row(
         children: [
           if (entry.favorite)
@@ -1342,30 +1351,6 @@ class _EntryTile extends StatelessWidget {
               size: 18, color: AppTheme.onBgDim),
       onTap: onTap,
       onLongPress: onLongPress,
-    );
-  }
-
-  Widget _typeIcon(String type) {
-    final (icon, color) = switch (type) {
-      'totp' => (Icons.schedule, AppTheme.green),
-      'note' => (Icons.note_outlined, Colors.amber),
-      'api-key' => (Icons.api_outlined, Colors.purple),
-      'ssh-key' => (Icons.terminal_outlined, Colors.cyan),
-      'credit-card' => (Icons.credit_card, Colors.lightBlue),
-      'bank-account' => (Icons.account_balance_outlined, Colors.teal),
-      'identity' => (Icons.person_outline, Colors.orange),
-      'license' => (Icons.workspace_premium_outlined, Colors.purpleAccent),
-      'server' => (Icons.dns_outlined, Colors.indigoAccent),
-      _ => (Icons.lock_outline, AppTheme.onBgDim),
-    };
-    return Container(
-      width: 36,
-      height: 36,
-      decoration: BoxDecoration(
-        border: Border.all(color: AppTheme.border),
-        color: AppTheme.surfaceVariant,
-      ),
-      child: Icon(icon, size: 18, color: color),
     );
   }
 }

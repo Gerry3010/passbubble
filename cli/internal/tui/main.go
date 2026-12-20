@@ -1728,11 +1728,11 @@ func (m Model) currentFolderID() *string {
 // it instead returns matching entries from ALL folders (flat), no subfolders.
 func (m Model) currentItems() []listItem {
 	if m.filter != "" {
-		q := strings.ToLower(m.filter)
+		words := strings.Fields(strings.ToLower(m.filter))
 		var items []listItem
 		for i := range m.allEntries {
 			e := &m.allEntries[i]
-			if strings.Contains(strings.ToLower(e.Service), q) || strings.Contains(strings.ToLower(e.URL), q) {
+			if matchesAllWords(words, e.Service, e.URL) {
 				items = append(items, listItem{kind: entryKind, entry: e})
 			}
 		}
@@ -2047,4 +2047,22 @@ func StartTUI(v *vaultpkg.Vault, cfg *config.Config, cfgPath string) error {
 	p := tea.NewProgram(model, tea.WithAltScreen(), tea.WithMouseCellMotion())
 	_, err := p.Run()
 	return err
+}
+
+// matchesAllWords reports whether each of words (lowercased) occurs in at
+// least one of fields, so "ionos neu" also finds "neu ionos".
+func matchesAllWords(words []string, fields ...string) bool {
+	for _, w := range words {
+		found := false
+		for _, f := range fields {
+			if strings.Contains(strings.ToLower(f), w) {
+				found = true
+				break
+			}
+		}
+		if !found {
+			return false
+		}
+	}
+	return true
 }

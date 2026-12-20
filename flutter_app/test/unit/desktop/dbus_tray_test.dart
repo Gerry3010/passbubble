@@ -94,6 +94,7 @@ void main() {
             favorites: const [(id: 'e1', name: 'Bank')])),
         [
           'Open Passbubble',
+          'Quick search…',
           'Search vault…',
           'New entry…',
           'Password generator…',
@@ -148,7 +149,7 @@ void main() {
           favorites: const [(id: 'e1', name: 'my_bank')]));
       expect(
         await _layout(menu),
-        ' [Open Passbubble, Search vault…, New entry…, Password generator…, '
+        ' [Open Passbubble, Quick search…, Search vault…, New entry…, Password generator…, '
         '---, Favorites [my__bank], ---, Lock vault, ---, Quit Passbubble]',
         reason: 'a literal underscore is doubled, it would be a mnemonic',
       );

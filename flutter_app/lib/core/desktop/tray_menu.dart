@@ -14,7 +14,7 @@
 // along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
 /// What a tray menu row does when clicked.
-enum TrayCommand { open, search, newEntry, generator, openEntry, lock, quit }
+enum TrayCommand { open, quickSearch, search, newEntry, generator, openEntry, lock, quit }
 
 /// One row of the tray menu: a command, a separator, a disabled status line
 /// or a submenu.
@@ -84,6 +84,7 @@ List<TrayMenuItem> buildTrayMenu({
   ];
   if (loggedIn) {
     items.addAll(const [
+      TrayMenuItem('Quick search…', TrayCommand.quickSearch),
       TrayMenuItem('Search vault…', TrayCommand.search),
       TrayMenuItem('New entry…', TrayCommand.newEntry),
       TrayMenuItem('Password generator…', TrayCommand.generator),

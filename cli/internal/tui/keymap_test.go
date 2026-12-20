@@ -63,6 +63,12 @@ func TestCurrentItemsFilter(t *testing.T) {
 	got := names(items)
 	eq(t, got, []string{"alpha"})
 
+	// Several words match in any order, each in the name or the URL.
+	m.filter = "example  ALP"
+	eq(t, names(m.currentItems()), []string{"alpha"})
+	m.filter = "a.example zeta"
+	eq(t, names(m.currentItems()), []string{})
+
 	// Filter matches across folders, ignoring the current level, and shows no folders.
 	m.filter = "example" // matches both entries by URL
 	for _, it := range m.currentItems() {

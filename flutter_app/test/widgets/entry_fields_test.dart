@@ -1819,6 +1819,12 @@ void main() {
         expect(await searchFor('#nope'), isEmpty);
         expect(find.text('No entries found'), findsOneWidget);
 
+        // Several words match in any order, each in any field.
+        expect(await searchFor('alice mail'), ['Mail']);
+        expect(await searchFor('mail  alice'), ['Mail']);
+        expect(await searchFor('#work ban bob'), ['Bank']);
+        expect(await searchFor('bank alice'), isEmpty);
+
         // Chips and the search box combine.
         await searchFor('bank');
         await tester.tap(filterChip('client'));

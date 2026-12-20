@@ -17,6 +17,7 @@ import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../features/entries/entries_list_screen.dart';
+import '../../features/quick_search/quick_search_controller.dart';
 import '../api/models.dart';
 import '../auth/auth_service.dart';
 import '../router/router.dart';
@@ -146,6 +147,8 @@ class _TrayScopeState extends ConsumerState<TrayScope> {
         ref.read(vaultSearchFocusRequestProvider.notifier).state = true;
         _go('/entries');
         await _show(token);
+      case TrayCommand.quickSearch:
+        await ref.read(quickSearchProvider.notifier).open(activationToken: token);
       case TrayCommand.newEntry:
         _go('/entries/new');
         await _show(token);
