@@ -152,7 +152,7 @@ class SesameApi {
       '$base/api/app/secrets/$id/fill',
       data: jsonEncode({
         'fields': [for (final f in fields) f.toJson()],
-        'assertion': assertion.toWebAuthnJson(),
+        'assertion': assertion.toSesameJson(),
       }),
       options: Options(headers: _headers),
     );

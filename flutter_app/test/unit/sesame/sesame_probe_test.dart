@@ -85,6 +85,30 @@ void main() {
       });
     });
 
+    test("sésame's own actions get its field names, as the relay reads them strictly", () {
+      final a = SesameAssertion.fromChannel({
+        'credentialId': 'Y3JlZA',
+        'clientDataJSON': 'Y2Q',
+        'authenticatorData': 'YWQ',
+        'signature': 'c2ln',
+        'userHandle': 'dWg',
+      });
+      expect(a.toSesameJson(), {
+        'credential_id': 'Y3JlZA',
+        'authenticator_data': 'YWQ',
+        'client_data_json': 'Y2Q',
+        'signature': 'c2ln',
+        'user_handle': 'dWg',
+      });
+      final noHandle = SesameAssertion.fromChannel({
+        'credentialId': 'a',
+        'clientDataJSON': 'b',
+        'authenticatorData': 'c',
+        'signature': 'd',
+      });
+      expect(noHandle.toSesameJson().containsKey('user_handle'), isFalse);
+    });
+
     test('userHandle is optional, the other fields are not', () {
       final a = SesameAssertion.fromChannel({
         'credentialId': 'a',

@@ -68,6 +68,17 @@ class SesameAssertion {
           if (userHandle != null) 'userHandle': userHandle,
         },
       };
+
+  /// The shape sésame's own signed actions take (`assert.Assertion` on the
+  /// relay), e.g. the `assertion` of a fill. The relay reads it strictly:
+  /// the WebAuthn shape above is rejected there as an invalid request.
+  Map<String, Object?> toSesameJson() => {
+        'credential_id': credentialId,
+        'authenticator_data': authenticatorData,
+        'client_data_json': clientDataJSON,
+        'signature': signature,
+        if (userHandle != null) 'user_handle': userHandle,
+      };
 }
 
 /// Why the native side could not produce an assertion.
